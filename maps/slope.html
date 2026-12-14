@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<title>等高线与坡度</title>
+<style>
+:root{--onaccent:#FFFFFF;--paper:#FAF8F4;--card:#FFFFFF;--ink:#1B2433;--muted:#5E6A7D;--line:#DCD6CA;--accent:#3B5BDB;--clo:#6D28D9;--warn:#9A4108}
+@media (prefers-color-scheme:dark){:root{--onaccent:#12161F;--paper:#12161F;--card:#1A2030;--ink:#ECEFF5;--muted:#9AA5B8;--line:#2D3548;--accent:#8EA2FF;--clo:#B79BFF;--warn:#F2B066}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink)}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.page{margin:0 auto;padding:22px 20px 32px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 auto 14px}
+.kicker{font-size:12px;letter-spacing:.08em;color:var(--muted);font-weight:600}
+h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
+.q{margin:4px 0 0;color:var(--muted);font-size:13px}
+.vr{position:absolute;opacity:0;pointer-events:none}
+.seg{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
+.seg label{padding:6px 16px;border:1px solid transparent;border-radius:999px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;user-select:none}
+.seg label:hover{color:var(--accent)}
+.vr:focus-visible ~ .top .seg{outline:2px solid var(--accent)}
+.stage{margin:0 auto}.view{margin:0 auto}
+.more-nodes{margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px}
+.more-nodes summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink)}
+.more-list{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.more-item{width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.more-item:hover,.more-item:focus-visible{border-color:var(--accent);outline:none}
+.more-item b{display:block;font-size:13.5px}
+.more-meta{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.more-sum{display:block;font-size:12.5px;color:var(--muted);margin-top:4px}
+.more-warn{display:inline-block;margin-top:4px;font-size:11px;font-weight:700;color:var(--warn)}
+.lower{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin:16px auto 0;align-items:start}
+@media (max-width:820px){.lower{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.panel h3{margin:0 0 10px;font-size:13px;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.d-kicker{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:.04em}
+.d-title{margin:2px 0 0;font-size:19px;line-height:1.3;font-weight:700}
+.d-en{color:var(--muted);font-size:13px;margin-top:1px}
+.d-sum{margin:10px 0 0;font-size:14.5px}
+.d-note{margin:10px 0 0;padding:9px 12px;border-radius:10px;font-size:13px;background:rgba(109,40,217,.07);border:1px solid rgba(109,40,217,.25)}
+.d-warn{margin:10px 0 0;padding:9px 12px;border-radius:10px;font-size:13px;color:var(--warn);background:rgba(154,65,8,.12);border:1px solid rgba(154,65,8,.35)}
+.d-ask{display:flex;gap:8px;margin-top:14px}
+.d-ask input{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit;font-size:13px}
+.btn{padding:8px 16px;border:0;border-radius:10px;background:var(--accent);color:var(--onaccent);font:inherit;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.btn:hover{filter:brightness(1.08)}
+.hint{margin-top:12px;font-size:12px;color:var(--muted)}
+.hops{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.hop{width:100%;text-align:left;border:1px solid var(--line);background:transparent;border-radius:14px;padding:11px 14px;color:inherit;font:inherit;cursor:pointer;transition:border-color .15s,transform .15s}
+.hop:hover,.hop:focus-visible{border-color:var(--accent);transform:translateY(-1px);outline:none}
+.hop b{display:block;font-size:14px}
+.hop span{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)}
+.hop em{font-style:normal;font-size:11px;font-weight:700;color:var(--onaccent);background:var(--accent);padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}
+.hop.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+@media (max-width:760px){.stage{overflow-x:auto}.stage svg{min-width:860px}}
+.compact .top{display:none}.compact .page{padding:0}.compact .lower{margin-top:8px}.compact .hint{display:none}
+.compact .panel{padding:12px 14px}.compact .d-sum{font-size:13px}
+.lower-single{grid-template-columns:1fr}
+
+</style>
+</head>
+<body class="">
+<div class="page" style="max-width:1224px">
+
+  <header class="top" style="max-width:1184px">
+    <div><div class="kicker">知识地图 · 第 1 轮</div><h1>等高线与坡度</h1><p class="q">等高线地形图中，A 和 B 附近哪边的山坡更陡？</p></div>
+
+  </header>
+  <main class="stage" style="max-width:1184px">
+<div class="view view-focus" style="max-width:1184px">
+<svg class="bgt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 1061" width="100%" role="group" aria-label="等高线与坡度" style="max-width:1184px;height:auto;display:block;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC','Segoe UI',sans-serif;">
+<style>.bgt{--paper:#FAF8F4;--card:#FFFFFF;--ink:#1B2433;--muted:#5E6A7D;--line:#DCD6CA;--edge:#8B97A8;--hero:#1E2D4F;--hero-ink:#F7F5EF;--hero-sub:#BCC6DD;--clo:#6D28D9;--new:#0369A1;--warn:#9A4108;--c0:#3B5BDB;--c1:#0A7B6E;--c2:#B45309;--c3:#B8325B}
+.bgt .paper{fill:var(--paper);stroke:var(--line)}
+.bgt .ink{fill:var(--ink)}.bgt .mut{fill:var(--muted)}.bgt .wht{fill:#fff}.bgt .onac{fill:#fff}.bgt .b{font-weight:650}
+@media (prefers-color-scheme:dark){.bgt{--paper:#12161F;--card:#1A2030;--ink:#ECEFF5;--muted:#9AA5B8;--line:#2D3548;--edge:#68758C;--hero:#2C4274;--hero-ink:#FFFFFF;--hero-sub:#C9D3EA;--clo:#B79BFF;--new:#59B8E6;--warn:#F2B066;--c0:#8EA2FF;--c1:#4FD1BC;--c2:#F2A65A;--c3:#F28BAA}.bgt .onac{fill:#12161F}}
+.bgt .card{fill:var(--card);stroke:var(--line);stroke-width:1.2}
+.bgt .hero{fill:var(--hero)}.bgt .hero-t{fill:var(--hero-ink)}.bgt .hero-s{fill:var(--hero-sub)}
+.bgt .ac0{--ac:var(--c0)}.bgt .ac1{--ac:var(--c1)}.bgt .ac2{--ac:var(--c2)}.bgt .ac3{--ac:var(--c3)}
+.bgt .acf{fill:var(--ac)}.bgt .act{fill:var(--ac)}.bgt .acs{stroke:var(--ac)}
+.bgt .panel{fill:var(--ac);fill-opacity:.07;stroke:var(--ac);stroke-opacity:.35;stroke-width:1.2}
+.bgt .step{stroke:var(--ac);stroke-opacity:.55}
+.bgt .bar{fill:var(--edge)}
+.bgt .edge{fill:none;stroke:var(--edge);stroke-width:1.7;stroke-linecap:round}
+.bgt .rail{fill:none;stroke:var(--ac);stroke-width:1.9;stroke-linecap:round}
+.bgt .pill{fill:var(--paper);stroke:var(--edge);stroke-width:1}
+.bgt .pill.lane{stroke:var(--ac)}
+.bgt .mk-edge{fill:var(--edge)}.bgt .mk0{fill:var(--c0)}.bgt .mk1{fill:var(--c1)}.bgt .mk2{fill:var(--c2)}.bgt .mk3{fill:var(--c3)}
+.bgt .chip{fill:none;stroke:var(--muted);stroke-width:.9}
+.bgt .chip-t{fill:var(--muted)}
+.bgt .chip.new{fill:var(--new);stroke:none}.bgt .chip.warn{fill:var(--warn);fill-opacity:.12;stroke:var(--warn)}
+.bgt .chip-t.warn{fill:var(--warn)}
+.bgt .chip.clo{fill:var(--clo);fill-opacity:.12;stroke:var(--clo)}.bgt .chip-t.clo{fill:var(--clo)}
+.bgt .clo-dot{fill:var(--clo)}.bgt .clo-row.is-active .clo-bg{fill:var(--clo);fill-opacity:.10}
+.bgt .crumb{fill:var(--card);stroke:var(--line)}.bgt .crumb.last{fill:var(--c0);stroke:none}
+.bgt .node{cursor:pointer;outline:none}
+.bgt .node:hover .card,.bgt .node:focus-visible .card{stroke:var(--ink);stroke-opacity:.55}
+.bgt .node.is-sel .card{stroke:var(--clo);stroke-width:2.6}
+.bgt .node.is-sel .hero{stroke:var(--clo);stroke-width:3}
+.bgt .is-dim{opacity:.26}
+.bgt .node,.bgt .edge,.bgt .rail,.bgt .edge-pill{transition:opacity .15s ease}</style>
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#1B2433" flood-opacity="0.10"/></filter><marker id="mk0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk0" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk1" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk2" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk3" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk-edge" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk-edge" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker></defs>
+<rect class="paper" x="0.5" y="0.5" width="1183" height="1060" rx="22"/>
+<text x="32.0" y="26.5" font-size="11.5" class="mut b" text-anchor="start" letter-spacing="0.6">相关概念</text>
+<text x="940.0" y="92.5" font-size="11.5" class="mut b" text-anchor="start" letter-spacing="0.6">相关概念</text>
+<g class="ac0"><rect class="panel" x="283.0" y="352.0" width="300" height="547.5" rx="18"/><circle class="acf" cx="308.0" cy="375.0" r="11"/><text x="308.0" y="379.3" font-size="12.5" class="onac b" text-anchor="middle">1</text><text x="327.0" y="377.5" font-size="13.5" class="ink b" text-anchor="start">读图三步</text></g>
+<g class="ac1"><rect class="panel" x="601.0" y="352.0" width="300" height="547.5" rx="18"/><circle class="acf" cx="626.0" cy="375.0" r="11"/><text x="626.0" y="379.3" font-size="12.5" class="onac b" text-anchor="middle">2</text><text x="645.0" y="377.5" font-size="13.5" class="ink b" text-anchor="start">结论与边界</text></g>
+<rect x="30.0" y="927.5" width="1124.0" height="104.2" rx="16" fill="var(--clo)" fill-opacity=".06" stroke="var(--clo)" stroke-opacity=".35" stroke-width="1.2"/>
+<text x="48.0" y="953.5" font-size="13" class="ink b" text-anchor="start">回扣与交汇</text>
+<g class="clo-row" data-from="formula" data-to="root"><rect class="clo-bg" x="38.0" y="961.5" width="1108.0" height="28.1" rx="8" fill="none"/><circle class="clo-dot" cx="56.0" cy="975.5" r="9"/><text x="56.0" y="979.5" font-size="11" class="onac b" text-anchor="middle">1</text>
+<text x="76.0" y="978.5" font-size="12.5" class="ink" text-anchor="start">高差与水平距离 → 等高线与坡度：回到判据</text>
+</g>
+<g class="clo-row" data-from="ratio" data-to="density"><rect class="clo-bg" x="38.0" y="991.7" width="1108.0" height="28.1" rx="8" fill="none"/><circle class="clo-dot" cx="56.0" cy="1005.7" r="9"/><text x="56.0" y="1009.7" font-size="11" class="onac b" text-anchor="middle">2</text>
+<text x="76.0" y="1008.7" font-size="12.5" class="ink" text-anchor="start">怎样估算坡度 → 等高线的疏密：密度差放大为坡度差</text>
+</g>
+<path class="edge" data-from="root" data-to="interval" d="M 246.0 84.5 L 368.0 84.5 Q 378.0 84.5 378.0 94.5 L 378.0 149.0 Q 378.0 159.0 388.0 159.0 L 402.0 159.0" marker-end="url(#mk-edge)"/>
+<path class="edge" data-from="root" data-to="density" d="M 246.0 216.0 L 368.0 216.0 Q 378.0 216.0 378.0 206.0 L 378.0 169.0 Q 378.0 159.0 388.0 159.0 L 402.0 159.0" marker-end="url(#mk-edge)"/>
+<path class="edge" data-from="root" data-to="scale" d="M 938.0 159.0 L 782.0 159.0" marker-end="url(#mk-edge)"/>
+<path class="edge" d="M 592.0 288.0 L 592.0 324.0"/>
+<path class="edge" d="M 433.0 324.0 L 751.0 324.0"/>
+<path class="edge" data-from="root" data-to="elev" d="M 433.0 324.0 L 433.0 352.0" marker-end="url(#mk-edge)"/>
+<path class="edge" data-from="root" data-to="verdict" d="M 751.0 324.0 L 751.0 352.0" marker-end="url(#mk-edge)"/>
+<g class="ac0"><path class="rail" data-from="root" data-to="elev" d="M 433.0 393.6 L 433.0 409.6" marker-end="url(#mk0)"/></g>
+<g class="ac0"><path class="rail" data-from="elev" data-to="spacing" d="M 433.0 541.5 L 433.0 581.5" marker-end="url(#mk0)"/></g>
+<g class="ac0"><path class="rail" data-from="spacing" data-to="formula" d="M 433.0 713.5 L 433.0 753.5" marker-end="url(#mk0)"/></g>
+<g class="ac1"><path class="rail" data-from="root" data-to="verdict" d="M 751.0 393.6 L 751.0 409.6" marker-end="url(#mk1)"/></g>
+<g class="ac1"><path class="rail" data-from="verdict" data-to="ratio" d="M 751.0 515.5 L 751.0 555.5" marker-end="url(#mk1)"/></g>
+<g class="ac1"><path class="rail" data-from="ratio" data-to="caveat" d="M 751.0 687.5 L 751.0 727.5" marker-end="url(#mk1)"/></g>
+<g class="edge-pill " data-from="root" data-to="interval"><rect class="pill" x="277.2" y="74.5" width="69.5" height="20" rx="10"/><text x="312.0" y="88.5" font-size="11.5" class="mut b" text-anchor="middle">提供高差</text></g>
+<g class="edge-pill " data-from="root" data-to="density"><rect class="pill" x="277.2" y="206.0" width="69.5" height="20" rx="10"/><text x="312.0" y="220.0" font-size="11.5" class="mut b" text-anchor="middle">直接判据</text></g>
+<g class="edge-pill " data-from="root" data-to="scale"><rect class="pill" x="837.2" y="149.0" width="69.5" height="20" rx="10"/><text x="872.0" y="163.0" font-size="11.5" class="mut b" text-anchor="middle">换算实距</text></g>
+<g><rect class="pill" x="556.2" y="298.0" width="71.5" height="20" rx="10"/><text x="592.0" y="312.0" font-size="11.5" class="mut b" text-anchor="middle">深入路径</text></g>
+<g class="ac0"><g class="edge-pill lane" data-from="elev" data-to="spacing"><rect class="pill lane" x="398.2" y="551.5" width="69.5" height="20" rx="10"/><text x="433.0" y="565.5" font-size="11.5" class="act b" text-anchor="middle">先定高程</text></g></g>
+<g class="ac0"><g class="edge-pill lane" data-from="spacing" data-to="formula"><rect class="pill lane" x="398.2" y="723.5" width="69.5" height="20" rx="10"/><text x="433.0" y="737.5" font-size="11.5" class="act b" text-anchor="middle">代入间距</text></g></g>
+<g class="ac1"><g class="edge-pill lane" data-from="verdict" data-to="ratio"><rect class="pill lane" x="716.2" y="525.5" width="69.5" height="20" rx="10"/><text x="751.0" y="539.5" font-size="11.5" class="act b" text-anchor="middle">估算方法</text></g></g>
+<g class="ac1"><g class="edge-pill lane" data-from="ratio" data-to="caveat"><rect class="pill lane" x="716.2" y="697.5" width="69.5" height="20" rx="10"/><text x="751.0" y="711.5" font-size="11.5" class="act b" text-anchor="middle">检查误差</text></g></g>
+<g class="node" data-id="root" tabindex="0" role="button" aria-label="等高线与坡度"><title>等高线与坡度
+图上 A 和 B 标在山坡的两侧。先看相邻等高线的高差，再比较它们在图上的间距，就能判断哪一侧更陡。</title><rect class="hero" x="402.0" y="30.0" width="380" height="258" rx="20" filter="url(#sh)"/><text x="424.0" y="63.0" font-size="11" class="hero-s b" text-anchor="start" letter-spacing="1.4">核心概念</text><text x="424.0" y="96.7" font-size="22.0" class="hero-t b" text-anchor="start">等高线与坡度</text><text x="424.0" y="118.5" font-size="12.5" class="hero-s" text-anchor="start">Reading Slope from Contour Lines</text><text x="424.0" y="149.4" font-size="13.5" class="hero-t" text-anchor="start">图上 A 和 B 标在山坡的两侧。先看相邻等高线的高</text><text x="424.0" y="170.3" font-size="13.5" class="hero-t" text-anchor="start">差，再比较它们在图上的间距，就能判断哪一侧更陡。</text><text x="424.0" y="198.9" font-size="12.0" class="hero-s" text-anchor="start">类比：像把楼梯踏步投影到平面：踏步越密，同样水平距离</text><text x="424.0" y="216.9" font-size="12.0" class="hero-s" text-anchor="start">内抬升越多。（边界：等高线是连续坡面的等值线，不是台</text><text x="424.0" y="234.9" font-size="12.0" class="hero-s" text-anchor="start">阶；悬崖处等高线会重叠甚至重合。）</text><rect x="424.0" y="248.4" width="37.5" height="18" rx="9" fill="none" stroke="#BCC6DD" stroke-width="1"/><text x="442.8" y="260.9" font-size="10.5" class="hero-s b" text-anchor="middle">原图</text></g>
+<g class="node" data-id="interval" tabindex="0" role="button" aria-label="等高距 100 m"><title>等高距 100 m
+图的右上角标着等高距 100 m。沿着相邻的等高线读数，标高依次为 100、200、300、400 和 500 米。</title><rect class="card" x="30.0" y="36.5" width="216" height="96" rx="12" filter="url(#sh)"/><rect class="bar" x="38.0" y="48.5" width="3" height="72.0" rx="1.5"/><text x="50.0" y="64.5" font-size="14.0" class="ink b" text-anchor="start">等高距 100 m</text><text x="50.0" y="87.0" font-size="12.0" class="mut" text-anchor="start">图的右上角标着等高距 100 m。</text><rect class="chip" x="44.0" y="100.4" width="37.5" height="18" rx="9"/><text x="62.8" y="112.9" font-size="10.5" class="chip-t b" text-anchor="middle">原图</text></g>
+<g class="node" data-id="density" tabindex="0" role="button" aria-label="等高线的疏密"><title>等高线的疏密
+沿着与等高线近似垂直的方向看，A 附近的线分得比较开，B 附近的线挨得更近。</title><rect class="card" x="30.0" y="150.5" width="216" height="131" rx="12" filter="url(#sh)"/><rect class="bar" x="38.0" y="162.5" width="3" height="107.0" rx="1.5"/><text x="50.0" y="178.5" font-size="14.0" class="ink b" text-anchor="start">等高线的疏密</text><text x="50.0" y="201.0" font-size="12.0" class="mut" text-anchor="start">沿着与等高线近似垂直的方向看，</text><text x="50.0" y="218.4" font-size="12.0" class="mut" text-anchor="start">A 附近的线分得比较开，B 附近</text><text x="50.0" y="235.8" font-size="12.0" class="mut" text-anchor="start">的线挨得更近。</text><rect class="chip" x="44.0" y="249.2" width="37.5" height="18" rx="9"/><text x="62.8" y="261.7" font-size="10.5" class="chip-t b" text-anchor="middle">原图</text></g>
+<g class="node" data-id="scale" tabindex="0" role="button" aria-label="水平比例尺"><title>水平比例尺
+左下方标尺的整段长度代表 500 米。图上的两处使用同一个水平比例尺，可以直接比较线距。</title><rect class="card" x="938.0" y="102.5" width="216" height="113" rx="12" filter="url(#sh)"/><rect class="bar" x="946.0" y="114.5" width="3" height="89.0" rx="1.5"/><text x="958.0" y="130.5" font-size="14.0" class="ink b" text-anchor="start">水平比例尺</text><text x="958.0" y="153.0" font-size="12.0" class="mut" text-anchor="start">左下方标尺的整段长度代表 500</text><text x="958.0" y="170.4" font-size="12.0" class="mut" text-anchor="start">米。</text><rect class="chip" x="952.0" y="183.8" width="37.5" height="18" rx="9"/><text x="970.8" y="196.3" font-size="10.5" class="chip-t b" text-anchor="middle">原图</text></g>
+<g class="node ac0" data-id="elev" tabindex="0" role="button" aria-label="定位两个红点"><title>定位两个红点
+A 在山坡左侧，B 在右侧。红点遮住了部分等高线，可以沿两侧线条的走向找到相邻的线。</title><rect class="card step" x="297.0" y="409.6" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="433.6" r="10"/><text x="321.0" y="437.8" font-size="12" class="onac b" text-anchor="middle">1</text><text x="341.0" y="438.3" font-size="14.0" class="ink b" text-anchor="start">定位两个红点</text><text x="311.0" y="461.6" font-size="12.0" class="mut" text-anchor="start">A 在山坡左侧，B 在右侧。红点遮住了部分</text><text x="311.0" y="478.9" font-size="12.0" class="mut" text-anchor="start">等高线，可以沿两侧线条的走向找到相邻的</text><text x="311.0" y="496.3" font-size="12.0" class="mut" text-anchor="start">线。</text><rect class="chip" x="311.0" y="509.8" width="37.5" height="18" rx="9"/><text x="329.8" y="522.2" font-size="10.5" class="chip-t b" text-anchor="middle">原图</text></g>
+<g class="node ac0" data-id="spacing" tabindex="0" role="button" aria-label="B 附近线距更小"><title>B 附近线距更小
+分别观察 A 和 B 两侧标高为 200 米和 400 米的等高线。B 这边的两条线明显更接近。</title><rect class="card step" x="297.0" y="581.5" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="605.5" r="10"/><text x="321.0" y="609.8" font-size="12" class="onac b" text-anchor="middle">2</text><text x="341.0" y="610.3" font-size="14.0" class="ink b" text-anchor="start">B 附近线距更小</text><text x="311.0" y="633.5" font-size="12.0" class="mut" text-anchor="start">分别观察 A 和 B 两侧标高为 200 米和</text><text x="311.0" y="650.9" font-size="12.0" class="mut" text-anchor="start">400 米的等高线。B 这边的两条线明显更</text><text x="311.0" y="668.3" font-size="12.0" class="mut" text-anchor="start">接近。</text><rect class="chip" x="311.0" y="681.8" width="37.5" height="18" rx="9"/><text x="329.8" y="694.2" font-size="10.5" class="chip-t b" text-anchor="middle">原图</text></g>
+<g class="node ac0" data-id="formula" tabindex="0" role="button" aria-label="高差与水平距离"><title>高差与水平距离
+沿测量方向，平均坡角的正切值等于高差除以水平距离。跨过相同的高差，水平距离越短，坡面就越陡。</title><rect class="card step" x="297.0" y="753.5" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="777.5" r="10"/><text x="321.0" y="781.8" font-size="12" class="onac b" text-anchor="middle">3</text><text x="341.0" y="782.3" font-size="14.0" class="ink b" text-anchor="start">高差与水平距离</text><text x="311.0" y="805.5" font-size="12.0" class="mut" text-anchor="start">沿测量方向，平均坡角的正切值等于高差除</text><text x="311.0" y="822.9" font-size="12.0" class="mut" text-anchor="start">以水平距离。跨过相同的高差，水平距离越</text><text x="311.0" y="840.3" font-size="12.0" class="mut" text-anchor="start">短，坡面就越陡。</text><rect class="chip clo" x="311.0" y="853.8" width="48.6" height="18" rx="9"/><text x="335.3" y="866.2" font-size="10.5" class="chip-t clo b" text-anchor="middle">回扣 1</text></g>
+<g class="node ac1" data-id="verdict" tabindex="0" role="button" aria-label="B 附近更陡"><title>B 附近更陡
+在这张图上，相邻等高线的高差相同。B 附近线距更小，同样的高差对应更短的水平距离，因此 B 附近的坡面更陡。</title><rect class="card step" x="615.0" y="409.6" width="272" height="106" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="433.6" r="10"/><text x="639.0" y="437.8" font-size="12" class="onac b" text-anchor="middle">1</text><text x="659.0" y="438.3" font-size="14.0" class="ink b" text-anchor="start">B 附近更陡</text><text x="629.0" y="461.6" font-size="12.0" class="mut" text-anchor="start">在这张图上，相邻等高线的高差相同。B 附</text><text x="629.0" y="478.9" font-size="12.0" class="mut" text-anchor="start">近线距更小，同样的高差对应更短的水平距</text><text x="629.0" y="496.3" font-size="12.0" class="mut" text-anchor="start">离，因此 B 附近的坡面更陡。</text></g>
+<g class="node ac1" data-id="ratio" tabindex="0" role="button" aria-label="怎样估算坡度"><title>怎样估算坡度
+若要估算坡度，可沿近似垂直于等高线的方向量取线距，用图中标尺换算成水平距离，再用高差除以它。</title><rect class="card step" x="615.0" y="555.5" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="579.5" r="10"/><text x="639.0" y="583.8" font-size="12" class="onac b" text-anchor="middle">2</text><text x="659.0" y="584.3" font-size="14.0" class="ink b" text-anchor="start">怎样估算坡度</text><text x="629.0" y="607.5" font-size="12.0" class="mut" text-anchor="start">若要估算坡度，可沿近似垂直于等高线的方</text><text x="629.0" y="624.9" font-size="12.0" class="mut" text-anchor="start">向量取线距，用图中标尺换算成水平距离，</text><text x="629.0" y="642.3" font-size="12.0" class="mut" text-anchor="start">再用高差除以它。</text><rect class="chip clo" x="629.0" y="655.8" width="48.6" height="18" rx="9"/><text x="653.3" y="668.2" font-size="10.5" class="chip-t clo b" text-anchor="middle">回扣 2</text></g>
+<g class="node ac1" data-id="caveat" tabindex="0" role="button" aria-label="比较的前提"><title>比较的前提
+直接比较图上线距，前提是等高距和水平比例尺相同。图上的红点和线宽会影响量距，用这幅示意图判断相对陡缓更合适。</title><rect class="card step" x="615.0" y="727.5" width="272" height="106" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="751.5" r="10"/><text x="639.0" y="755.8" font-size="12" class="onac b" text-anchor="middle">3</text><text x="659.0" y="756.3" font-size="14.0" class="ink b" text-anchor="start">比较的前提</text><text x="629.0" y="779.5" font-size="12.0" class="mut" text-anchor="start">直接比较图上线距，前提是等高距和水平比</text><text x="629.0" y="796.9" font-size="12.0" class="mut" text-anchor="start">例尺相同。图上的红点和线宽会影响量距，</text><text x="629.0" y="814.3" font-size="12.0" class="mut" text-anchor="start">用这幅示意图判断相对陡缓更合适。</text></g>
+</svg>
+
+</div>
+  </main>
+  <section class="lower" style="max-width:1184px">
+    <article class="panel" aria-live="polite"><h3>详情</h3><div id="detail"><div class="d-kicker" id="d-kicker">核心概念</div><h2 class="d-title" id="d-title">等高线与坡度</h2><div class="d-en" id="d-en">Reading Slope from Contour Lines</div><p class="d-sum" id="d-sum">图上 A 和 B 标在山坡的两侧。先看相邻等高线的高差，再比较它们在图上的间距，就能判断哪一侧更陡。</p><div class="d-note" id="d-note">类比：像把楼梯踏步投影到平面：踏步越密，同样水平距离内抬升越多。（边界：等高线是连续坡面的等值线，不是台阶；悬崖处等高线会重叠甚至重合。）</div><div class="d-warn" id="d-warn" hidden></div><div class="d-ask"><input id="d-q" type="text" readonly value="继续了解「等高线与坡度」的原理与适用条件。" aria-label="复制追问"/><button class="btn" id="d-copy" type="button">复制追问</button></div></div><div class="hint">点击图中任意卡片查看详情，再复制追问发给助手即可继续。</div></article>
+    <aside class="panel"><h3>接下来想了解哪个</h3><ul class="hops"><li><button class="hop" type="button" data-node="formula"><b>坡度公式怎么算<em>推荐</em></b><span>把 tanθ=ΔH/ΔL 的变量、单位与换算过程讲清楚，并代入 A、B 的图面数据。</span></button></li><li><button class="hop" type="button" data-node="elev"><b>同高为何不同陡</b><span>两处海拔相同，坡度也一定相同吗？请结合等高线间距解释。</span></button></li><li><button class="hop" type="button" data-node="scale"><b>比例尺怎么换算</b><span>结合 500 m 比例尺，示范把图上间距换成实际水平距离，并说明误差来源。</span></button></li></ul></aside>
+  </section>
+</div>
+<script>
+(function () {
+  var DATA = {"root": {"label": "等高线与坡度", "english": "Reading Slope from Contour Lines", "summary": "图上 A 和 B 标在山坡的两侧。先看相邻等高线的高差，再比较它们在图上的间距，就能判断哪一侧更陡。", "analogy": "像把楼梯踏步投影到平面：踏步越密，同样水平距离内抬升越多。", "limit": "等高线是连续坡面的等值线，不是台阶；悬崖处等高线会重叠甚至重合。", "kicker": "核心概念", "unverified": [], "source_ref": "全图", "prompt": "继续了解「等高线与坡度」的原理与适用条件。"}, "interval": {"label": "等高距 100 m", "english": "Contour Interval", "summary": "图的右上角标着等高距 100 m。沿着相邻的等高线读数，标高依次为 100、200、300、400 和 500 米。", "analogy": "", "limit": "", "kicker": "相关概念 · 提供高差", "unverified": [], "source_ref": "右上角与 100–500 m 标注", "prompt": "继续了解「等高距 100 m」的原理与适用条件。"}, "density": {"label": "等高线的疏密", "english": "Contour Spacing / Density", "summary": "沿着与等高线近似垂直的方向看，A 附近的线分得比较开，B 附近的线挨得更近。", "analogy": "", "limit": "", "kicker": "相关概念 · 直接判据", "unverified": [], "source_ref": "A、B 两侧线群", "prompt": "继续了解「等高线的疏密」的原理与适用条件。"}, "scale": {"label": "水平比例尺", "english": "Horizontal Scale", "summary": "左下方标尺的整段长度代表 500 米。图上的两处使用同一个水平比例尺，可以直接比较线距。", "analogy": "", "limit": "", "kicker": "相关概念 · 换算实距", "unverified": [], "source_ref": "左下角比例尺", "prompt": "结合 500 m 比例尺，示范把图上间距换成实际水平距离，并说明误差来源。"}, "elev": {"label": "定位两个红点", "english": "Elevation at A and B", "summary": "A 在山坡左侧，B 在右侧。红点遮住了部分等高线，可以沿两侧线条的走向找到相邻的线。", "analogy": "", "limit": "", "kicker": "路径 1 · 读图三步 · 第 1 步", "unverified": [], "source_ref": "A、B 红点处", "prompt": "两处海拔相同，坡度也一定相同吗？请结合等高线间距解释。"}, "spacing": {"label": "B 附近线距更小", "english": "Adjacent Contour Spacing", "summary": "分别观察 A 和 B 两侧标高为 200 米和 400 米的等高线。B 这边的两条线明显更接近。", "analogy": "", "limit": "", "kicker": "路径 1 · 读图三步 · 第 2 步", "unverified": [], "source_ref": "A、B 红点纬向横切", "prompt": "继续了解「B 附近线距更小」的原理与适用条件。"}, "formula": {"label": "高差与水平距离", "english": "Slope Gradient", "summary": "沿测量方向，平均坡角的正切值等于高差除以水平距离。跨过相同的高差，水平距离越短，坡面就越陡。", "analogy": "", "limit": "", "kicker": "路径 1 · 读图三步 · 第 3 步", "unverified": [], "source_ref": "由等高线定义推导", "prompt": "把 tanθ=ΔH/ΔL 的变量、单位与换算过程讲清楚，并代入 A、B 的图面数据。"}, "verdict": {"label": "B 附近更陡", "english": "B Is Steeper", "summary": "在这张图上，相邻等高线的高差相同。B 附近线距更小，同样的高差对应更短的水平距离，因此 B 附近的坡面更陡。", "analogy": "", "limit": "", "kicker": "路径 2 · 结论与边界 · 第 1 步", "unverified": [], "source_ref": "由 A、B 间距比较推得", "prompt": "继续了解「B 附近更陡」的原理与适用条件。"}, "ratio": {"label": "怎样估算坡度", "english": "Approx. Fivefold Slope", "summary": "若要估算坡度，可沿近似垂直于等高线的方向量取线距，用图中标尺换算成水平距离，再用高差除以它。", "analogy": "", "limit": "", "kicker": "路径 2 · 结论与边界 · 第 2 步", "unverified": [], "source_ref": "按 500 m 标尺换算", "prompt": "继续了解「怎样估算坡度」的原理与适用条件。"}, "caveat": {"label": "比较的前提", "english": "Measurement Caveats", "summary": "直接比较图上线距，前提是等高距和水平比例尺相同。图上的红点和线宽会影响量距，用这幅示意图判断相对陡缓更合适。", "analogy": "", "limit": "", "kicker": "路径 2 · 结论与边界 · 第 3 步", "unverified": [], "source_ref": "方法边界", "prompt": "继续了解「比较的前提」的原理与适用条件。"}};
+  var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
+  var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail, .bgt .edge-pill'));
+  var clos = [].slice.call(document.querySelectorAll('.bgt .clo-row'));
+  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item'));
+  var copyLabel = "复制追问", doneLabel = "已复制";
+  function $(id) { return document.getElementById(id); }
+  function setText(id, v) { var e = $(id); e.textContent = v || ''; e.hidden = !v; }
+  function clearSel() {
+    nodes.forEach(function (n) { n.classList.remove('is-sel', 'is-dim'); });
+    lines.forEach(function (l) { l.classList.remove('is-dim'); });
+    clos.forEach(function (c) { c.classList.remove('is-active'); });
+    hopBtns.forEach(function (b) { b.classList.remove('on'); });
+  }
+  function select(id) {
+    var p = DATA[id]; if (!p) return;
+    var rel = {}; rel[id] = 1;
+    lines.forEach(function (l) {
+      var f = l.getAttribute('data-from'), t = l.getAttribute('data-to'), hit = (f === id || t === id);
+      if (hit) { rel[f] = 1; rel[t] = 1; }
+      l.classList.toggle('is-dim', !hit);
+    });
+    clos.forEach(function (c) {
+      var f = c.getAttribute('data-from'), t = c.getAttribute('data-to'), hit = (f === id || t === id);
+      if (hit) { rel[f] = 1; rel[t] = 1; }
+      c.classList.toggle('is-active', hit);
+    });
+    nodes.forEach(function (n) {
+      var k = n.getAttribute('data-id');
+      n.classList.toggle('is-sel', k === id);
+      n.classList.toggle('is-dim', !rel[k]);
+    });
+    hopBtns.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-node') === id); });
+    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english); setText('d-sum', p.summary);
+    var note = ''; if (p.analogy) { note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }
+    setText('d-note', note ? ("类比" + ': ' + note) : '');
+    setText('d-warn', p.unverified.length ? ('[' + "待核验" + '] ' + p.unverified.join('; ')) : '');
+    $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
+  }
+  nodes.forEach(function (n) {
+    n.addEventListener('click', function (e) { e.stopPropagation(); select(n.getAttribute('data-id')); });
+    n.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.getAttribute('data-id')); }
+    });
+  });
+  hopBtns.forEach(function (b) { b.addEventListener('click', function () { select(b.getAttribute('data-node')); }); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') clearSel(); });
+  $('d-copy').addEventListener('click', function () {
+    var q = $('d-q'), btn = $('d-copy');
+    if (typeof window.sendPrompt === 'function') { window.sendPrompt(q.value); return; }
+    q.focus(); q.select();
+    try { if (document.execCommand && document.execCommand('copy')) btn.textContent = doneLabel; } catch (err) {}
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(q.value).then(function () { btn.textContent = doneLabel; }, function () {});
+    }
+  });
+})();
+</script>
+</body>
+</html>

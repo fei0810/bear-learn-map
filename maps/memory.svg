@@ -1,0 +1,70 @@
+<svg class="bgt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 908" width="100%" role="group" aria-label="算清显存账单" style="max-width:1184px;height:auto;display:block;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC','Segoe UI',sans-serif;">
+<style>.bgt{--paper:#FAF8F4;--card:#FFFFFF;--ink:#1B2433;--muted:#5E6A7D;--line:#DCD6CA;--edge:#8B97A8;--hero:#1E2D4F;--hero-ink:#F7F5EF;--hero-sub:#BCC6DD;--clo:#6D28D9;--new:#0369A1;--warn:#9A4108;--c0:#3B5BDB;--c1:#0A7B6E;--c2:#B45309;--c3:#B8325B}
+.bgt .paper{fill:var(--paper);stroke:var(--line)}
+.bgt .ink{fill:var(--ink)}.bgt .mut{fill:var(--muted)}.bgt .wht{fill:#fff}.bgt .onac{fill:#fff}.bgt .b{font-weight:650}
+@media (prefers-color-scheme:dark){.bgt{--paper:#12161F;--card:#1A2030;--ink:#ECEFF5;--muted:#9AA5B8;--line:#2D3548;--edge:#68758C;--hero:#2C4274;--hero-ink:#FFFFFF;--hero-sub:#C9D3EA;--clo:#B79BFF;--new:#59B8E6;--warn:#F2B066;--c0:#8EA2FF;--c1:#4FD1BC;--c2:#F2A65A;--c3:#F28BAA}.bgt .onac{fill:#12161F}}
+.bgt .card{fill:var(--card);stroke:var(--line);stroke-width:1.2}
+.bgt .hero{fill:var(--hero)}.bgt .hero-t{fill:var(--hero-ink)}.bgt .hero-s{fill:var(--hero-sub)}
+.bgt .ac0{--ac:var(--c0)}.bgt .ac1{--ac:var(--c1)}.bgt .ac2{--ac:var(--c2)}.bgt .ac3{--ac:var(--c3)}
+.bgt .acf{fill:var(--ac)}.bgt .act{fill:var(--ac)}.bgt .acs{stroke:var(--ac)}
+.bgt .panel{fill:var(--ac);fill-opacity:.07;stroke:var(--ac);stroke-opacity:.35;stroke-width:1.2}
+.bgt .step{stroke:var(--ac);stroke-opacity:.55}
+.bgt .bar{fill:var(--edge)}
+.bgt .edge{fill:none;stroke:var(--edge);stroke-width:1.7;stroke-linecap:round}
+.bgt .rail{fill:none;stroke:var(--ac);stroke-width:1.9;stroke-linecap:round}
+.bgt .pill{fill:var(--paper);stroke:var(--edge);stroke-width:1}
+.bgt .pill.lane{stroke:var(--ac)}
+.bgt .mk-edge{fill:var(--edge)}.bgt .mk0{fill:var(--c0)}.bgt .mk1{fill:var(--c1)}.bgt .mk2{fill:var(--c2)}.bgt .mk3{fill:var(--c3)}
+.bgt .chip{fill:none;stroke:var(--muted);stroke-width:.9}
+.bgt .chip-t{fill:var(--muted)}
+.bgt .chip.new{fill:var(--new);stroke:none}.bgt .chip.warn{fill:var(--warn);fill-opacity:.12;stroke:var(--warn)}
+.bgt .chip-t.warn{fill:var(--warn)}
+.bgt .chip.clo{fill:var(--clo);fill-opacity:.12;stroke:var(--clo)}.bgt .chip-t.clo{fill:var(--clo)}
+.bgt .clo-dot{fill:var(--clo)}.bgt .clo-row.is-active .clo-bg{fill:var(--clo);fill-opacity:.10}
+.bgt .crumb{fill:var(--card);stroke:var(--line)}.bgt .crumb.last{fill:var(--c0);stroke:none}
+.bgt .node{cursor:pointer;outline:none}
+.bgt .node:hover .card,.bgt .node:focus-visible .card{stroke:var(--ink);stroke-opacity:.55}
+.bgt .node.is-sel .card{stroke:var(--clo);stroke-width:2.6}
+.bgt .node.is-sel .hero{stroke:var(--clo);stroke-width:3}
+.bgt .is-dim{opacity:.26}
+.bgt .node,.bgt .edge,.bgt .rail,.bgt .edge-pill{transition:opacity .15s ease}</style>
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#1B2433" flood-opacity="0.10"/></filter><marker id="mk0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk0" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk1" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk2" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk3" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker><marker id="mk-edge" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path class="mk-edge" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker></defs>
+<rect class="paper" x="0.5" y="0.5" width="1183" height="907" rx="22"/>
+<text x="30.0" y="47.5" font-size="11.5" class="mut b" text-anchor="start">学习路径</text>
+<rect class="crumb" x="93.5" y="33.0" width="162.0" height="24" rx="12"/>
+<text x="174.5" y="49.0" font-size="12" class="ink b" text-anchor="middle">KV Cache（键值缓存）</text>
+<text x="263.6" y="49.0" font-size="14" class="mut" text-anchor="middle">›</text>
+<rect class="crumb" x="271.6" y="33.0" width="116.1" height="24" rx="12"/>
+<text x="329.6" y="49.0" font-size="12" class="ink b" text-anchor="middle">缓存里存了什么</text>
+<text x="395.6" y="49.0" font-size="14" class="mut" text-anchor="middle">›</text>
+<rect class="crumb last" x="403.6" y="33.0" width="102.6" height="24" rx="12"/>
+<text x="455.0" y="49.0" font-size="12" class="onac b" text-anchor="middle">算清显存账单</text>
+<text x="1154.0" y="49.0" font-size="11.5" class="mut" text-anchor="end">另有 9 个节点见完整图谱</text>
+<text x="32.0" y="107.0" font-size="11.5" class="mut b" text-anchor="start" letter-spacing="0.6">相关概念</text>
+<text x="940.0" y="115.5" font-size="11.5" class="mut b" text-anchor="start" letter-spacing="0.6">相关概念</text>
+<g class="ac0"><rect class="panel" x="432.0" y="331.0" width="320" height="547.5" rx="18"/><circle class="acf" cx="457.0" cy="354.0" r="11"/><text x="457.0" y="358.3" font-size="12.5" class="onac b" text-anchor="middle">1</text><text x="476.0" y="356.5" font-size="13.5" class="ink b" text-anchor="start">逐项算一遍</text></g>
+<path class="edge" data-from="d5" data-to="b1" d="M 246.0 173.5 L 402.0 173.5" marker-end="url(#mk-edge)"/>
+<path class="edge" data-from="d5" data-to="b2" d="M 938.0 173.5 L 782.0 173.5" marker-end="url(#mk-edge)"/>
+<path class="edge" d="M 592.0 267.0 L 592.0 303.0"/>
+<path class="edge" data-from="d5" data-to="c1" d="M 592.0 303.0 L 592.0 331.0" marker-end="url(#mk-edge)"/>
+<g class="ac0"><path class="rail" data-from="d5" data-to="c1" d="M 592.0 372.6 L 592.0 388.6" marker-end="url(#mk0)"/></g>
+<g class="ac0"><path class="rail" data-from="c1" data-to="c2" d="M 592.0 520.5 L 592.0 560.5" marker-end="url(#mk0)"/></g>
+<g class="ac0"><path class="rail" data-from="c2" data-to="c3" d="M 592.0 692.5 L 592.0 732.5" marker-end="url(#mk0)"/></g>
+<g class="edge-pill " data-from="d5" data-to="b1"><rect class="pill" x="277.2" y="163.5" width="69.5" height="20" rx="10"/><text x="312.0" y="177.5" font-size="11.5" class="mut b" text-anchor="middle">参数来源</text></g>
+<g class="edge-pill " data-from="d5" data-to="b2"><rect class="pill" x="837.2" y="163.5" width="69.5" height="20" rx="10"/><text x="872.0" y="177.5" font-size="11.5" class="mut b" text-anchor="middle">实际偏差</text></g>
+<g><rect class="pill" x="556.2" y="277.0" width="71.5" height="20" rx="10"/><text x="592.0" y="291.0" font-size="11.5" class="mut b" text-anchor="middle">深入路径</text></g>
+<g class="ac0"><g class="edge-pill lane" data-from="c1" data-to="c2"><rect class="pill lane" x="557.2" y="530.5" width="69.5" height="20" rx="10"/><text x="592.0" y="544.5" font-size="11.5" class="act b" text-anchor="middle">乘以长度</text></g></g>
+<g class="ac0"><g class="edge-pill lane" data-from="c2" data-to="c3"><rect class="pill lane" x="557.2" y="702.5" width="69.5" height="20" rx="10"/><text x="592.0" y="716.5" font-size="11.5" class="act b" text-anchor="middle">增加并发</text></g></g>
+<g class="node" data-id="d5" tabindex="0" role="button" aria-label="算清显存账单"><title>算清显存账单
+等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</title><rect class="hero" x="402.0" y="80.0" width="380" height="187" rx="20" filter="url(#sh)"/><text x="424.0" y="113.0" font-size="11" class="hero-s b" text-anchor="start" letter-spacing="1.4">当前聚焦</text><text x="424.0" y="146.7" font-size="22.0" class="hero-t b" text-anchor="start">算清显存账单</text><text x="424.0" y="168.5" font-size="12.5" class="hero-s" text-anchor="start">KV Cache Memory Formula</text><text x="424.0" y="199.4" font-size="13.5" class="hero-t" text-anchor="start">等长、全注意力且各层配置相同时，缓存字节数 = 2</text><text x="424.0" y="220.3" font-size="13.5" class="hero-t" text-anchor="start">× 层数 × KV 头数 × 头维度 × 词元数 × 批量 ×</text><text x="424.0" y="241.2" font-size="13.5" class="hero-t" text-anchor="start">每个元素的字节数。</text></g>
+<g class="node" data-id="b1" tabindex="0" role="button" aria-label="先看模型与精度"><title>先看模型与精度
+从模型配置中找层数、KV 头数和头维度，再确认缓存精度。分组查询注意力中，KV 头数可以少于查询头数。</title><rect class="card" x="30.0" y="117.0" width="216" height="113" rx="12" filter="url(#sh)"/><rect class="bar" x="38.0" y="129.0" width="3" height="89.0" rx="1.5"/><text x="50.0" y="145.0" font-size="14.0" class="ink b" text-anchor="start">先看模型与精度</text><text x="50.0" y="167.5" font-size="12.0" class="mut" text-anchor="start">从模型配置中找层数、KV 头数</text><text x="50.0" y="184.9" font-size="12.0" class="mut" text-anchor="start">和头维度，再确认缓存精度。</text><rect class="chip new" x="44.0" y="198.3" width="37.5" height="18" rx="9"/><text x="62.8" y="210.8" font-size="10.5" class="onac b" text-anchor="middle">新增</text></g>
+<g class="node" data-id="b2" tabindex="0" role="button" aria-label="实际用量为何不同"><title>实际用量为何不同
+理论值只计算有效的 K 和 V。预分配、分块和内存对齐会影响实际占用，模型权重和临时张量还会额外消耗显存。</title><rect class="card" x="938.0" y="125.5" width="216" height="96" rx="12" filter="url(#sh)"/><rect class="bar" x="946.0" y="137.5" width="3" height="72.0" rx="1.5"/><text x="958.0" y="153.5" font-size="14.0" class="ink b" text-anchor="start">实际用量为何不同</text><text x="958.0" y="176.0" font-size="12.0" class="mut" text-anchor="start">理论值只计算有效的 K 和 V。</text><rect class="chip new" x="952.0" y="189.4" width="37.5" height="18" rx="9"/><text x="970.8" y="201.9" font-size="10.5" class="onac b" text-anchor="middle">新增</text></g>
+<g class="node ac0" data-id="c1" tabindex="0" role="button" aria-label="每个词元占 0.5 MiB"><title>每个词元占 0.5 MiB
+假设有 32 层、32 个 KV 头，头维度为 128，每个元素占 2 字节。每个词元要存 2 × 32 × 32 × 128 × 2 = 524,288 字节，即 0.5 MiB。</title><rect class="card step" x="446.0" y="388.6" width="292" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="470.0" cy="412.6" r="10"/><text x="470.0" y="416.8" font-size="12" class="onac b" text-anchor="middle">1</text><text x="490.0" y="417.3" font-size="14.0" class="ink b" text-anchor="start">每个词元占 0.5 MiB</text><text x="460.0" y="440.6" font-size="12.0" class="mut" text-anchor="start">假设有 32 层、32 个 KV 头，头维度为 128，</text><text x="460.0" y="457.9" font-size="12.0" class="mut" text-anchor="start">每个元素占 2 字节。每个词元要存 2 × 32 ×</text><text x="460.0" y="475.3" font-size="12.0" class="mut" text-anchor="start">32 × 128 × 2 = 524,288 字节，即 0.5 MiB。</text><rect class="chip new" x="460.0" y="488.8" width="37.5" height="18" rx="9"/><text x="478.8" y="501.2" font-size="10.5" class="onac b" text-anchor="middle">新增</text></g>
+<g class="node ac0" data-id="c2" tabindex="0" role="button" aria-label="长度改变，容量怎么变"><title>长度改变，容量怎么变
+沿用这组假设，单条序列缓存 4,096 个词元时占 2 GiB。增加到 32,768 个时占 16 GiB，131,072 个时占 64 GiB。这里只做容量推算。</title><rect class="card step" x="446.0" y="560.5" width="292" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="470.0" cy="584.5" r="10"/><text x="470.0" y="588.8" font-size="12" class="onac b" text-anchor="middle">2</text><text x="490.0" y="589.3" font-size="14.0" class="ink b" text-anchor="start">长度改变，容量怎么变</text><text x="460.0" y="612.5" font-size="12.0" class="mut" text-anchor="start">沿用这组假设，单条序列缓存 4,096 个词元时</text><text x="460.0" y="629.9" font-size="12.0" class="mut" text-anchor="start">占 2 GiB。增加到 32,768 个时占 16 GiB，</text><text x="460.0" y="647.3" font-size="12.0" class="mut" text-anchor="start">131,072 个时占 64 GiB。这里只做容量推算。</text><rect class="chip new" x="460.0" y="660.8" width="37.5" height="18" rx="9"/><text x="478.8" y="673.2" font-size="10.5" class="onac b" text-anchor="middle">新增</text></g>
+<g class="node ac0" data-id="c3" tabindex="0" role="button" aria-label="再算多条请求"><title>再算多条请求
+当每条序列缓存 32,768 个词元，8 条独立序列不共享前缀时，共需 8 × 16 = 128 GiB 缓存。这里没有计入权重与临时张量。</title><rect class="card step" x="446.0" y="732.5" width="292" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="470.0" cy="756.5" r="10"/><text x="470.0" y="760.8" font-size="12" class="onac b" text-anchor="middle">3</text><text x="490.0" y="761.3" font-size="14.0" class="ink b" text-anchor="start">再算多条请求</text><text x="460.0" y="784.5" font-size="12.0" class="mut" text-anchor="start">当每条序列缓存 32,768 个词元，8 条独立序</text><text x="460.0" y="801.9" font-size="12.0" class="mut" text-anchor="start">列不共享前缀时，共需 8 × 16 = 128 GiB 缓</text><text x="460.0" y="819.3" font-size="12.0" class="mut" text-anchor="start">存。这里没有计入权重与临时张量。</text><rect class="chip new" x="460.0" y="832.8" width="37.5" height="18" rx="9"/><text x="478.8" y="845.2" font-size="10.5" class="onac b" text-anchor="middle">新增</text></g>
+</svg>

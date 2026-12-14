@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Bear Learn Map · 图遍历学习</title>
+    <meta
+      name="description"
+      content="从一个概念或一张原理图出发，用 bear-learn-map 生成可以点击和追问的知识地图。在线试读三张地图，观看 DeepSeek Harness 实录。"
+    />
+    <meta property="og:title" content="Bear Learn Map · 图遍历学习" />
+    <meta
+      property="og:description"
+      content="把一个问题展开成一张可以追问的知识地图。"
+    />
+    <meta
+      property="og:image"
+      content="https://fei0810.github.io/bear-learn-map/assets/cover.jpg"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#f6f8fb" />
+    <link rel="icon" href="assets/mark.png" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="samples.js"></script>
+    <script defer src="site.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳至正文</a>
+    <header class="wrap bar">
+      <a class="brand" href="./"
+        ><img src="assets/mark.png" width="44" height="40" alt="" />Bear Learn
+        Map</a
+      >
+      <nav aria-label="主导航">
+        <a href="#explore">试读地图</a><a href="#films">演示短片</a
+        ><a href="#install">安装</a
+        ><a class="github" href="https://github.com/fei0810/bear-learn-map"
+          ><svg aria-hidden="true">
+            <use href="assets/icons.svg#brand-github" /></svg
+          >GitHub</a
+        >
+      </nav>
+    </header>
+    <main id="main">
+      <section class="wrap hero">
+        <div class="intro">
+          <h1>把一个问题，<br />展开成<span>一张地图。</span></h1>
+          <p>
+            用这款开源 AI
+            技能，把概念或原理图拆成可点击的节点。选一条感兴趣的分支，继续追问。
+          </p>
+          <div class="actions">
+            <a class="btn" href="#explore"
+              >试读地图<svg aria-hidden="true">
+                <use href="assets/icons.svg#arrow-right" /></svg></a
+            ><a class="watch" href="#film-cache" data-play="0"
+              ><i
+                ><svg aria-hidden="true">
+                  <use href="assets/icons.svg#player-play" /></svg></i
+              >观看实录 <small>00:32</small></a
+            >
+          </div>
+        </div>
+        <div class="island">
+          <img
+            src="assets/atlas.webp"
+            width="1920"
+            height="1612"
+            alt="一座由蓝色等高线层叠起来的山，橙色路径串起不同高度的节点。"
+            fetchpriority="high"
+          />
+          <a
+            class="point p0"
+            href="#explore"
+            data-case="0"
+            aria-label="从 KV Cache 开始"
+            ><span>理解概念</span></a
+          ><a
+            class="point p1"
+            href="#explore"
+            data-case="1"
+            aria-label="继续追问显存用量"
+            ><span>继续追问</span></a
+          ><a
+            class="point p2"
+            href="#explore"
+            data-case="2"
+            aria-label="读一张等高线图"
+            ><span>看懂原图</span></a
+          >
+        </div>
+      </section>
+      <section class="paper" id="explore">
+        <div class="wrap">
+          <h2>下一步，想弄懂什么？</h2>
+          <div class="tabs" role="group" aria-label="切换示例">
+            <button aria-pressed="true" data-case="0">理解概念</button
+            ><button aria-pressed="false" data-case="1">继续追问</button
+            ><button aria-pressed="false" data-case="2">看图学习</button>
+          </div>
+          <div class="lab">
+            <div class="plot">
+              <h3 id="question">为什么 KV Cache 能加快生成，却更占显存？</h3>
+              <div class="tree" role="group" aria-label="点击节点阅读详细解释">
+                <svg
+                  class="edges"
+                  viewBox="0 0 1000 200"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <path d="M500 0V22Q500 48 473 48H277Q250 48 250 74V200" />
+                  <path d="M500 0V22Q500 48 527 48H723Q750 48 750 74V200" />
+                </svg>
+                <button></button><button></button><button></button
+                ><button></button><button></button>
+              </div>
+              <button id="original" class="textlink" hidden>
+                <svg aria-hidden="true">
+                  <use href="assets/icons.svg#photo" /></svg
+                >查看原图
+              </button>
+            </div>
+            <div class="reading">
+              <div aria-live="polite">
+                <span id="type"></span>
+                <h3 id="label"></h3>
+                <p id="explanation"></p>
+              </div>
+              <div class="read-controls">
+                <button id="ask" class="textlink" data-copy>
+                  <svg aria-hidden="true">
+                    <use href="assets/icons.svg#copy" /></svg
+                  ><span>复制追问</span>
+                </button>
+                <a
+                  class="textlink"
+                  id="full"
+                  href="maps/cache.html"
+                  target="_blank"
+                  rel="noopener"
+                  >打开完整地图<svg aria-hidden="true">
+                    <use href="assets/icons.svg#arrow-up-right" /></svg
+                ></a>
+              </div>
+            </div>
+          </div>
+          <p class="note">
+            每张示例节选了五个节点，文字和计算已经校订。把追问粘贴回 AI
+            对话，就能接着学。<a
+              id="ref"
+              href="https://huggingface.co/docs/transformers/en/cache_explanation"
+              target="_blank"
+              rel="noopener"
+              >核对原理</a
+            >
+          </p>
+        </div>
+      </section>
+      <section id="films">
+        <div class="wrap">
+          <h2>
+            <span class="wide-name">DeepSeek Harness</span
+            ><span class="short-name">DSH</span> 实录
+          </h2>
+          <div class="cinema">
+            <a class="screen" href="#film-cache" data-play="0"
+              ><img
+                id="poster"
+                width="1920"
+                height="1080"
+                src="assets/cache.jpg"
+                loading="lazy"
+                alt="播放第一支演示短片" /><i
+                ><svg aria-hidden="true">
+                  <use href="assets/icons.svg#player-play" /></svg></i
+            ></a>
+            <div id="program">
+              <a href="#film-cache" data-play="0"
+                ><b>01</b>
+                <div>
+                  从问题到知识地图
+                  <p>把 KV Cache 拆成速度和显存两条线。</p>
+                </div>
+                <small>00:32</small></a
+              >
+              <a href="#film-memory" data-play="1"
+                ><b>02</b>
+                <div>
+                  沿着一个节点追问
+                  <p>算清显存用量，再切回完整图谱。</p>
+                </div>
+                <small>00:28</small></a
+              >
+              <a href="#film-slope" data-play="2"
+                ><b>03</b>
+                <div>
+                  读懂一张等高线图
+                  <p>看图上有什么，再判断哪边更陡。</p>
+                </div>
+                <small>00:28</small></a
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="install" class="wrap">
+        <div>
+          <h2>在你的 AI 里开始</h2>
+          <p>
+            用 Skills CLI 安装，或从仓库下载后本地安装。<br />地图渲染需要
+            Python 3.9 或更高版本。
+          </p>
+          <a
+            href="https://github.com/fei0810/bear-learn-map#install-guide"
+            class="textlink"
+            >查看安装说明<svg aria-hidden="true">
+              <use href="assets/icons.svg#arrow-up-right" /></svg
+          ></a>
+        </div>
+        <div class="commands">
+          <div class="code">
+            <code>npx skills add fei0810/bear-learn-map</code
+            ><button data-copy aria-label="复制安装命令">
+              <svg aria-hidden="true"><use href="assets/icons.svg#copy" /></svg>
+            </button>
+          </div>
+          <div class="hosts" role="group" aria-label="切换使用环境">
+            <button aria-pressed="true">DSH</button
+            ><button aria-pressed="false">Claude Code</button
+            ><button aria-pressed="false">Codex</button
+            ><button aria-pressed="false">Antigravity</button>
+          </div>
+          <div class="code example">
+            <code>/bear-learn-map 为什么 KV Cache 能加快生成，却更占显存？</code
+            ><button data-copy aria-label="复制示例问题">
+              <svg aria-hidden="true"><use href="assets/icons.svg#copy" /></svg>
+            </button>
+          </div>
+          <p>
+            安装后，在新对话里发送上面的问题。生成的 HTML
+            可以保存到本地，离线打开。
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="./"
+        ><img src="assets/mark.png" width="38" height="34" alt="" />Bear Learn
+        Map</a
+      ><span>熊言熊语</span
+      ><a href="https://github.com/fei0810/bear-learn-map/blob/main/LICENSE"
+        >MIT License</a
+      >
+    </footer>
+    <dialog id="player" aria-labelledby="film-title">
+      <div class="modalbar">
+        <h3 id="film-title"></h3>
+        <a id="download" download aria-label="下载 MP4"
+          ><svg aria-hidden="true">
+            <use href="assets/icons.svg#download" /></svg></a
+        ><button aria-label="关闭">
+          <svg aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <video controls playsinline preload="none"></video>
+      <div class="modalfoot">
+        <span>DSH 实录节选，已剪去等待时间。地图文字经校订。</span
+        ><a id="match" target="_blank" rel="noopener">打开对应地图 ↗</a>
+      </div>
+    </dialog>
+    <dialog id="picture" aria-label="等高线原图">
+      <div class="modalbar">
+        <h3>原始输入</h3>
+        <a download href="maps/contours.png" aria-label="下载等高线图"
+          ><svg aria-hidden="true">
+            <use href="assets/icons.svg#download" /></svg></a
+        ><button aria-label="关闭">
+          <svg aria-hidden="true"><use href="assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <img
+        src="maps/contours.png"
+        alt="五条闭合等高线，每隔 100 米一条。A 附近线距较宽，B 附近线距较窄。"
+        loading="lazy"
+      />
+    </dialog>
+    <div role="status" id="msg"></div>
+  </body>
+</html>
