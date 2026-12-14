@@ -1,9 +1,25 @@
 # bear-learn-map · 图遍历学习
 
-**把陌生概念、复杂机制或原理图讲成一张可点击的知识地图：核心概念 → 相关概念 → 几条深入路径 → 回扣结论，选一个节点就继续往下学。**
+[![Bear Learn Map 把一个问题展开成一张地图](https://kaopubear.top/bear-learn-map/assets/cover.jpg)](https://kaopubear.top/bear-learn-map/)
+
+**[访问官网](https://kaopubear.top/bear-learn-map/) · [试读知识地图](https://kaopubear.top/bear-learn-map/#explore) · [观看三支实录](https://kaopubear.top/bear-learn-map/#films) · [安装技能](#install-guide)**
+
+把一个概念、机制或原理图交给 AI，得到一张可点击的知识地图。先看核心概念和它与其他概念的关系，再挑一个分支继续问。每次追问都会在原图上补充节点，生成的 HTML 可以离线阅读。
 
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-4%20Hosts-222222?style=flat-square)
+
+## 先看三个例子
+
+不需要安装就能打开下面的地图。试着点一个节点，在图下方查看详情，点击「复制追问」后回到已安装技能的 AI 对话中继续提问。
+
+| 从哪个问题开始 | 看 DSH 实录 | 直接打开 |
+| :--- | :--- | :--- |
+| 为什么 KV Cache 能加快生成，却更占显存？ | [从问题到知识地图 · 32 秒](https://kaopubear.top/bear-learn-map/#film-cache) | [第一轮地图](https://kaopubear.top/bear-learn-map/maps/cache.html) |
+| 选中「算清显存账单」后，怎样沿用前一轮的地图？ | [沿着一个节点追问 · 28 秒](https://kaopubear.top/bear-learn-map/#film-memory) | [在聚焦视图和完整图谱间切换](https://kaopubear.top/bear-learn-map/maps/memory.html) |
+| A 和 B 附近，哪边的山坡更陡？ | [读懂一张等高线图 · 28 秒](https://kaopubear.top/bear-learn-map/#film-slope) | [查看原图](https://kaopubear.top/bear-learn-map/maps/contours.png) · [打开读图结果](https://kaopubear.top/bear-learn-map/maps/slope.html) |
+
+三支短片取自 DeepSeek Harness 实测，已剪去生成时的等待过程。公开地图经文字和计算校订，保留原有节点关系。显存示例采用假设配置，给出的是键和值的理论存储量。可对照 [Hugging Face 缓存说明](https://huggingface.co/docs/transformers/en/cache_explanation) 理解计算原理。
 
 ---
 
@@ -44,7 +60,7 @@
 
 AI 输出第 1 轮图文结果后，会在末尾弹出 2–4 个分支选项卡片（或 `[1]..[4]` 编号列表）：
 - 直接**点击选项卡片**（或回复数字如 `1`），AI 会自动合并历史图谱并围绕你选的节点展开下一轮；
-- 也可以点击交互式 HTML 图表里的任意节点，直接复制自动生成的问题继续提问。
+- 也可以点击交互式 HTML 图表里的任意节点，复制自动生成的问题，粘贴到原对话中继续提问。
 
 ---
 
@@ -52,7 +68,7 @@ AI 输出第 1 轮图文结果后，会在末尾弹出 2–4 个分支选项卡�
 
 | 技能 | 适用任务 | 信息来源与核验方式 |
 | :--- | :--- | :--- |
-| **`bear-learn-map`** *(本仓库)* | **概念理解、机制拆解与读图学习** | 无需外部 API Key；未检索核实的具体数字或经验判断会按条标注 `[模型知识·待核验]` |
+| **`bear-learn-map`** *(本仓库)* | **概念理解、机制拆解与读图学习** | 地图渲染不需要额外的检索 API Key，AI 对话使用宿主已有的模型配置。未检索核实的具体数字或经验判断会按条标注 `[模型知识·待核验]` |
 | `bear-map` / `bear-onboard` | **文献调研版图与领域入门阅读清单** | 检索英文学术数据库，每个节点绑定真实文献 `DOI` 与 `references.bib` |
 | `bear-concept` | **从具体问题提炼专业概念与优化提示词** | 提炼跨学科中观概念，并将规则保存至个人记录文件 |
 
@@ -74,12 +90,14 @@ AI 输出第 1 轮图文结果后，会在末尾弹出 2–4 个分支选项卡�
 
 ---
 
+<a id="install-guide"></a>
+
 ## 五、安装方法
 
 ### 方式 1：本地脚本一键安装（自动同步至 DSH / Antigravity / Claude Code / Codex）
 
 ```bash
-git clone https://github.com/fei0810/bear-learn-map.git
+git clone --depth 1 --single-branch https://github.com/fei0810/bear-learn-map.git
 cd bear-learn-map
 python3 install_offline.py
 ```
@@ -98,6 +116,8 @@ npx skills add fei0810/bear-learn-map
 ---
 
 ## 六、开发者本地测试脚本（仅供调试渲染器，日常使用无需手动运行）
+
+官网源码、示例网页与视频保存在本项目的 [gh-pages 分支](https://github.com/fei0810/bear-learn-map/tree/gh-pages)，不参与技能安装。
 
 仓库 `examples/` 目录提供了系统工程（`transformer_kv_cache.json`）、生物医学多轮扩图（`cfdna_round1.json` + `cfdna_round2_delta.json`）与读图模式（`signal_pathway_figure.json`）示例：
 
