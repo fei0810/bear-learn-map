@@ -1,0 +1,19 @@
+{
+  "name": "bear-learn-map",
+  "version": "1.2.1",
+  "description": "Explain any concept, mechanism, or diagram as a clickable knowledge map (core idea, related ideas, deeper paths) with multi-round follow-ups across Antigravity, DSH, Claude Code, and Codex.",
+  "author": {
+    "name": "熊言熊语"
+  },
+  "repository": "https://github.com/fei0810/bear-learn-map",
+  "license": "MIT",
+  "keywords": [
+    "bear",
+    "graph-traversal",
+    "knowledge-graph",
+    "visual-learning",
+    "diagram-reading",
+    "agent-skill"
+  ],
+  "skills": "./skills"
+}

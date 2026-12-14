@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bear Learn Map · 图遍历学习"
+  short_description: "Turn a concept or diagram into a clickable knowledge map"
+  default_prompt: "Use $bear-learn-map to explain this concept or diagram as a clickable knowledge map with follow-up choices."

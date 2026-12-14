@@ -1,0 +1,13 @@
+{
+  "name": "bear-learn-map",
+  "owner": {
+    "name": "熊言熊语"
+  },
+  "plugins": [
+    {
+      "name": "bear-learn-map",
+      "source": "./",
+      "description": "把概念、机制或原理图讲成可点击的知识地图（核心概念、相关概念、深入路径），支持多轮选路追问。"
+    }
+  ]
+}

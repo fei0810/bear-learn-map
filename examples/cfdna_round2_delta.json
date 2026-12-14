@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.1",
+  "graph_id": "demo-cfdna-v1",
+  "delta_id": "r2-bfs_chip-01",
+  "base_round": 1,
+  "focus_id": "bfs_chip",
+  "add_nodes": [
+    {
+      "id": "chip_wbc",
+      "parent_id": "bfs_chip",
+      "axis": "bfs",
+      "label": "配对白细胞测序 (Matched WBC)",
+      "summary": "同管血液同时提取血浆 cfDNA 与白细胞 gDNA 对照测序，用于直接扣除造血来源突变。",
+      "source": "model"
+    },
+    {
+      "id": "chip_genes",
+      "parent_id": "bfs_chip",
+      "axis": "dfs",
+      "lane_title": "CHIP 误判链",
+      "label": "DNMT3A / TET2 / ASXL1 热点",
+      "summary": "这些表观遗传调控基因在健康老年人造血克隆中高频突变，同时也可出现在血液/实体肿瘤检出面板中。",
+      "source": "model"
+    },
+    {
+      "id": "chip_vaf",
+      "parent_id": "bfs_chip",
+      "axis": "dfs",
+      "lane_title": "CHIP 误判链",
+      "label": "与早期 ctDNA 重叠的 VAF 区间",
+      "summary": "CHIP 克隆突变在血浆中常呈 0.1%–2% 等位基因频率，与早期实体瘤 ctDNA 高度重叠无法凭频率阈值切开。",
+      "source": "model",
+      "unverified_claims": ["0.1%–2% 为未检索核对的典型重叠区间参考范围"]
+    },
+    {
+      "id": "chip_meth",
+      "parent_id": "bfs_chip",
+      "axis": "dfs",
+      "lane_title": "去噪解法",
+      "label": "表观甲基化谱天然排除",
+      "summary": "CHIP 克隆仍保留正常髓系/淋系白细胞甲基化特征，故基于组织甲基化的模型受其干扰远小于纯突变方案。",
+      "source": "model"
+    }
+  ],
+  "add_edges": [
+    { "source": "chip_wbc", "target": "bfs_chip", "relation": "配对扣除", "relation_type": "applies_to", "directed": true },
+    { "source": "bfs_chip", "target": "chip_genes", "relation": "高频驱动", "relation_type": "part_of", "directed": true },
+    { "source": "chip_genes", "target": "chip_vaf", "relation": "重叠信号", "relation_type": "causes", "directed": true },
+    { "source": "bfs_chip", "target": "chip_meth", "relation": "表观解耦", "relation_type": "contrasts", "directed": false }
+  ],
+  "add_closure_edges": [
+    { "from": "chip_vaf", "to": "idx", "kind": "anchor", "label": "解释为何早期单靠突变测序会假阳性" }
+  ],
+  "next_hops": [
+    {
+      "node_id": "chip_wbc",
+      "title": "配对白细胞测序的成本边界",
+      "question": "深入配对 WBC 测序：深度需要对齐到什么级别才能扣干净低频 CHIP，商业化早筛为什么仍趋向免配对甲基化？",
+      "recommended": true
+    },
+    {
+      "node_id": "chip_meth",
+      "title": "白细胞 vs 上皮组织甲基化差异",
+      "question": "继续对比髓系白细胞与实体瘤上皮细胞的甲基化差异区间。"
+    }
+  ]
+}

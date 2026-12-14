@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.1",
+  "graph_id": "demo-kv-cache-v1",
+  "slug": "transformer-kv-cache",
+  "round": 1,
+  "mode": "concept",
+  "language": "zh",
+  "question": "Transformer 推理时的 KV Cache 为什么既能加速生成，又会成为显存与带宽瓶颈？",
+  "root_id": "idx",
+  "focus_id": "idx",
+  "applied_deltas": [],
+  "nodes": [
+    {
+      "id": "idx",
+      "label": "KV Cache（键值缓存）",
+      "english": "Key-Value Cache",
+      "summary": "自回归解码阶段缓存历史 Token 的 Key 与 Value 投影向量，以空间换时间避免每步重复投影。",
+      "analogy": "像写长文时把前面章节的摘要卡片摊在桌面，不用每写一个字重读全书，但桌面空间很快会被卡片占满。",
+      "analogy_limit": "仅适用于因果掩码自回归解码；编码器双向全注意力无法复用前序状态。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_attn",
+      "label": "因果自注意力",
+      "english": "Causal Self-Attention",
+      "summary": "第 t 步 Query 只需与 1..t 的 Key/Value 做矩阵乘，前 t-1 个 Token 的 K/V 不再随新词改变。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_ssm",
+      "label": "状态空间模型 (Mamba)",
+      "english": "State Space Model",
+      "summary": "将历史压缩为固定大小隐状态，推理显存 O(1)，但在超长上下文精确召回上与全注意力存在权衡。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_bw",
+      "label": "HBM 显存带宽瓶颈",
+      "english": "Memory-Bandwidth Bound",
+      "summary": "解码阶段每步只算 1 个新 Token 却要搬运全部历史 KV，算术强度低导致瓶颈落在显存带宽。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_paged",
+      "label": "PagedAttention 分页管理",
+      "english": "PagedAttention",
+      "summary": "借鉴操作系统虚拟内存分页，将非连续物理显存块映射到逻辑 KV 序列以消除预分配碎片。",
+      "source": "model"
+    },
+    {
+      "id": "d_m1",
+      "label": "Prefill 与 Decode 双阶段",
+      "english": "Two-Phase Inference",
+      "summary": "Prefill 并行算完提示词写满初始 KV（算力受限）；Decode 逐词追加读写 KV（带宽受限）。",
+      "source": "model"
+    },
+    {
+      "id": "d_m2",
+      "label": "2·B·L·H_kv·D·S·bytes 公式",
+      "english": "KV Memory Formula",
+      "summary": "显存字节数随批大小 B、层数 L、KV 头数、头维 D、序列长 S 与精度字节线性增长；32k 长上下文高并发时 KV 体积常超出模型权重。",
+      "source": "model",
+      "unverified_claims": ["长上下文高并发场景下 KV 常超出权重属于经验规律，具体拐点随模型参数量与精度而变（未绑定特定基准实测）"]
+    },
+    {
+      "id": "d_c1",
+      "label": "GQA / MQA 分组共享",
+      "english": "Grouped-Query Attention",
+      "summary": "多个 Query 头共享一组 Key/Value 头，直接等比缩小公式中的 H_kv 系数。",
+      "source": "model"
+    },
+    {
+      "id": "d_c2",
+      "label": "MLA 低秩联合压缩",
+      "english": "Multi-Head Latent Attention",
+      "summary": "将 KV 投影压缩进低维潜向量缓存，推理时通过矩阵吸收减少显存占用与搬运。",
+      "source": "model"
+    },
+    {
+      "id": "d_s1",
+      "label": "吞吐与显存碎片失控",
+      "english": "Batch Cap & Fragmentation",
+      "summary": "连续预分配最大序列长度造成大量内部碎片，直接压低可并行处理的请求数 B。",
+      "source": "model"
+    }
+  ],
+  "edges": [
+    { "source": "bfs_attn", "target": "idx", "relation": "数学前提", "relation_type": "prerequisite", "directed": true },
+    { "source": "idx", "target": "bfs_ssm", "relation": "O(S) vs O(1)对照", "relation_type": "contrasts", "directed": false },
+    { "source": "idx", "target": "bfs_bw", "relation": "触发瓶颈", "relation_type": "causes", "directed": true },
+    { "source": "idx", "target": "bfs_paged", "relation": "系统治理", "relation_type": "applies_to", "directed": true },
+    { "source": "idx", "target": "d_m1", "relation": "拆两阶段", "relation_type": "part_of", "directed": true },
+    { "source": "d_m1", "target": "d_m2", "relation": "定量累积", "relation_type": "causes", "directed": true },
+    { "source": "idx", "target": "d_c1", "relation": "结构压缩", "relation_type": "specializes", "directed": true },
+    { "source": "d_c1", "target": "d_c2", "relation": "低秩演进", "relation_type": "generalizes", "directed": true },
+    { "source": "idx", "target": "d_s1", "relation": "并发代价", "relation_type": "causes", "directed": true },
+    { "source": "d_s1", "target": "d_m2", "relation": "受限于公式上限", "relation_type": "causes", "directed": true }
+  ],
+  "view": {
+    "bfs_ids": ["bfs_attn", "bfs_ssm", "bfs_bw", "bfs_paged"],
+    "lanes": [
+      { "id": "lane_mech", "title": "路径 1：生成机制与公式", "anchor_id": "idx", "node_ids": ["d_m1", "d_m2"] },
+      { "id": "lane_opt", "title": "路径 2：结构压缩", "anchor_id": "idx", "node_ids": ["d_c1", "d_c2"] },
+      { "id": "lane_sys", "title": "路径 3：并发系统瓶颈", "anchor_id": "idx", "node_ids": ["d_s1", "d_m2"] }
+    ]
+  },
+  "closure_edges": [
+    { "from": "d_m2", "to": "bfs_bw", "kind": "cross_branch", "label": "体积决定每步带宽搬运量" },
+    { "from": "d_c2", "to": "idx", "kind": "anchor", "label": "以算换存缓解 KV 膨胀" }
+  ],
+  "next_hops": [
+    {
+      "node_id": "d_c2",
+      "title": "MLA 低秩压缩与矩阵吸收",
+      "question": "进一步了解 MLA（Multi-Head Latent Attention）：矩阵吸收是如何兼顾省显存与推理精度的？",
+      "recommended": true
+    },
+    {
+      "node_id": "bfs_paged",
+      "title": "PagedAttention 块表调度",
+      "question": "继续了解 PagedAttention：Block Table 与 Copy-on-Write 如何支持多请求共享前缀缓存？"
+    },
+    {
+      "node_id": "d_m1",
+      "title": "Prefill/Decode 分离调度",
+      "question": "进一步了解 Prefill 与 Decode 分离部署如何缓解首字延迟与吞吐之间的相互影响？"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.1",
+  "graph_id": "demo-cfdna-v1",
+  "slug": "cfdna-early-screening",
+  "round": 1,
+  "mode": "concept",
+  "language": "zh",
+  "question": "cfDNA 为什么能用于癌症早期筛查，最大的假阳性陷阱是什么？",
+  "root_id": "idx",
+  "focus_id": "idx",
+  "applied_deltas": [],
+  "nodes": [
+    {
+      "id": "idx",
+      "label": "游离 DNA (cfDNA)",
+      "english": "Cell-Free DNA",
+      "summary": "释放到外周血浆中的短片段游离 DNA（主要源于造血细胞凋亡，肿瘤患者含少量 ctDNA）。",
+      "analogy": "像整座城市排入同一条河道的生活垃圾碎片，必须通过条形码分辨哪一小撮来自肿瘤街区。",
+      "analogy_limit": "忽略了肿瘤局部低灌注与碎片半衰期极短造成的采样零漏检风险。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_ctdna",
+      "label": "循环肿瘤 DNA (ctDNA)",
+      "english": "Circulating Tumor DNA",
+      "summary": "cfDNA 中真正源自肿瘤细胞释放的亚群，携带体细胞突变与肿瘤甲基化指纹。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_chip",
+      "label": "克隆性造血 (CHIP)",
+      "english": "Clonal Hematopoiesis",
+      "summary": "随年龄增长在正常造血干细胞中出现的体细胞突变克隆，贡献大量血液背景突变造成假阳性。",
+      "source": "model"
+    },
+    {
+      "id": "bfs_mced",
+      "label": "多癌种早筛 (MCED)",
+      "english": "Multi-Cancer Early Detection",
+      "summary": "利用血浆甲基化或片段组学一次筛查多种肿瘤并溯源组织起源。",
+      "source": "model"
+    },
+    {
+      "id": "d_b1",
+      "label": "约 167 bp 核小体保护片段",
+      "english": "Nucleosome Footprint",
+      "summary": "凋亡酶切保留了单核小体包绕长度（~167 bp），肿瘤片段往往略短且末端基序分布改变。",
+      "source": "model",
+      "unverified_claims": ["典型峰值 ~167 bp 为文献常见基线认知，本轮未检索核对具体队列中位值"]
+    },
+    {
+      "id": "d_b2",
+      "label": "甲基化组织溯源 (TOO)",
+      "english": "Methylation Tissue-of-Origin",
+      "summary": "利用不同器官特异性 CpG 甲基化图谱区分肿瘤释放来源与正常血细胞背景。",
+      "source": "model"
+    },
+    {
+      "id": "d_lim1",
+      "label": "极低肿瘤分数 (VAF < 0.1%)",
+      "english": "Low Tumor Fraction",
+      "summary": "I 期早期肿瘤释放进入单管血的 ctDNA 拷贝数极低，物理采样分子数本身构成检出极限。",
+      "source": "model",
+      "unverified_claims": ["I 期常见 VAF < 0.1% 为未检索核实之经验参考范围"]
+    },
+    {
+      "id": "d_lim2",
+      "label": "病例对照 vs 前瞻队列落差",
+      "english": "Spectrum Bias",
+      "summary": "高分常源于症状期病例对照训练集；在无症状自然人群前瞻筛查中阳性预测值 (PPV) 显著下降。",
+      "source": "model"
+    }
+  ],
+  "edges": [
+    { "source": "bfs_ctdna", "target": "idx", "relation": "肿瘤子集", "relation_type": "part_of", "directed": true },
+    { "source": "bfs_chip", "target": "idx", "relation": "造血背景混杂", "relation_type": "confounds", "directed": true },
+    { "source": "idx", "target": "bfs_mced", "relation": "早筛转化", "relation_type": "applies_to", "directed": true },
+    { "source": "idx", "target": "d_b1", "relation": "生物学特征", "relation_type": "part_of", "directed": true },
+    { "source": "d_b1", "target": "d_b2", "relation": "多维信号融合", "relation_type": "supports", "directed": true },
+    { "source": "idx", "target": "d_lim1", "relation": "物理采样瓶颈", "relation_type": "causes", "directed": true },
+    { "source": "d_lim1", "target": "d_lim2", "relation": "人群验证降级", "relation_type": "causes", "directed": true }
+  ],
+  "view": {
+    "bfs_ids": ["bfs_ctdna", "bfs_chip", "bfs_mced"],
+    "lanes": [
+      { "id": "lane_bio", "title": "路径 1：信号来源与溯源", "anchor_id": "idx", "node_ids": ["d_b1", "d_b2"] },
+      { "id": "lane_bias", "title": "路径 2：早筛物理与统计瓶颈", "anchor_id": "idx", "node_ids": ["d_lim1", "d_lim2"] }
+    ]
+  },
+  "closure_edges": [
+    { "from": "d_b2", "to": "bfs_chip", "kind": "cross_branch", "label": "甲基化谱有效剥离造血克隆噪声" }
+  ],
+  "next_hops": [
+    {
+      "node_id": "bfs_chip",
+      "title": "CHIP 如何骗过纯突变检测",
+      "question": "继续了解 CHIP：为什么只靠高深度突变检测容易把中老年人的克隆性造血误判为癌症？",
+      "recommended": true
+    },
+    {
+      "node_id": "d_lim2",
+      "title": "无症状人群 PPV 为什么会掉",
+      "question": "继续了解前瞻性早筛队列中的患病率效应与 Spectrum Bias。"
+    },
+    {
+      "node_id": "d_b1",
+      "title": "片段组学末端基序原理",
+      "question": "继续了解 cfDNA 片段长度分布与末端基序背后的酶切机理。"
+    }
+  ]
+}

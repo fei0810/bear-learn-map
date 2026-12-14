@@ -1,0 +1,96 @@
+{
+  "schema_version": "1.1",
+  "graph_id": "demo-fig-feedback-v1",
+  "slug": "negative-feedback-loop-fig",
+  "round": 1,
+  "mode": "figure",
+  "language": "zh",
+  "question": "帮我按这张负反馈闭环框图，讲清为什么带积分环节能消除稳态误差却可能诱发振荡？",
+  "root_id": "fig_loop",
+  "focus_id": "fig_loop",
+  "applied_deltas": [],
+  "nodes": [
+    {
+      "id": "fig_loop",
+      "label": "PI 负反馈控制环路",
+      "english": "PI Feedback Control Loop",
+      "summary": "通过比较设定值与测量输出之差（误差 e(t)），同时结合比例与积分作用驱动被控对象收敛。",
+      "source": "figure",
+      "source_ref": "全图主干环路"
+    },
+    {
+      "id": "fig_sum",
+      "label": "误差比较器 e = r - y",
+      "english": "Summing Junction",
+      "summary": "原图左侧负号求和点，将反馈测量值 y(t) 从参考输入 r(t) 中减去得到瞬时误差。",
+      "source": "figure",
+      "source_ref": "图左求和节点"
+    },
+    {
+      "id": "fig_plant",
+      "label": "一阶惯性被控对象 G(s)",
+      "english": "Plant Dynamics",
+      "summary": "原图右侧带时间常数的执行/物理对象，输出响应存在相位滞后与惯性。",
+      "source": "figure",
+      "source_ref": "右侧方框 G(s)"
+    },
+    {
+      "id": "m_ss",
+      "label": "比例 P 单独控制遗留稳态误差",
+      "english": "Steady-State Offset",
+      "summary": "当 e=0 时纯比例输出为 0，若维持负载需要非零驱动，系统必停在 e != 0 的稳态偏差处。",
+      "source": "model"
+    },
+    {
+      "id": "m_int",
+      "label": "积分 I 累积历史误差归零",
+      "english": "Integral Action",
+      "summary": "只要存在微小残余误差，积分项就持续累积输出直到误差彻底归零，从而消除稳态误差。",
+      "source": "figure",
+      "source_ref": "控制器 Ki/s 支路"
+    },
+    {
+      "id": "m_lag",
+      "label": "积分引入 -90° 相位滞后",
+      "english": "Phase Lag",
+      "summary": "积分环节自身附加 -90 度相位延迟，与对象惯性叠加后压缩了系统相位裕度。",
+      "source": "model"
+    },
+    {
+      "id": "m_osc",
+      "label": "过度积分导致超调与振荡",
+      "english": "Overshoot & Oscillation",
+      "summary": "当总相移逼近 -180° 且开环增益 >= 1 时，负反馈反转成等效正反馈并引发持续振荡。",
+      "source": "model"
+    }
+  ],
+  "edges": [
+    { "source": "fig_sum", "target": "fig_loop", "relation": "生成误差", "relation_type": "prerequisite", "directed": true },
+    { "source": "fig_loop", "target": "fig_plant", "relation": "驱动对象", "relation_type": "applies_to", "directed": true },
+    { "source": "fig_loop", "target": "m_ss", "relation": "纯P缺陷", "relation_type": "contrasts", "directed": false },
+    { "source": "m_ss", "target": "m_int", "relation": "引入积分补偿", "relation_type": "causes", "directed": true },
+    { "source": "fig_loop", "target": "m_lag", "relation": "频域代价", "relation_type": "causes", "directed": true },
+    { "source": "m_lag", "target": "m_osc", "relation": "裕度耗尽", "relation_type": "causes", "directed": true }
+  ],
+  "view": {
+    "bfs_ids": ["fig_sum", "fig_plant"],
+    "lanes": [
+      { "id": "lane_zero", "title": "路径 1：如何消稳态误差", "anchor_id": "fig_loop", "node_ids": ["m_ss", "m_int"] },
+      { "id": "lane_stab", "title": "路径 2：为何诱发振荡", "anchor_id": "fig_loop", "node_ids": ["m_lag", "m_osc"] }
+    ]
+  },
+  "closure_edges": [],
+  "next_hops": [
+    {
+      "node_id": "m_osc",
+      "title": "积分饱和 (Anti-Windup) 对策",
+      "question": "继续了解振荡风险：工程中如何在保留积分消差的同时防止积分饱和 (Integrator Windup)？",
+      "recommended": true
+    },
+    {
+      "node_id": "fig_plant",
+      "title": "微分 D 如何补回相位裕度",
+      "question": "看原图右侧对象 G(s)：加入微分环节 D 为什么能提前抑制超调？"
+    }
+  ]
+}
