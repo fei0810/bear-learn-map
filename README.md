@@ -15,9 +15,9 @@
 
 | 从哪个问题开始 | 看 DSH 实录 | 直接打开 |
 | :--- | :--- | :--- |
-| 为什么 KV Cache 能加快生成，却更占显存？ | [从问题到知识地图 · 32 秒](https://kaopubear.top/bear-learn-map/#film-cache) | [第一轮地图](https://kaopubear.top/bear-learn-map/maps/cache.html) |
-| 选中「算清显存账单」后，怎样沿用前一轮的地图？ | [沿着一个节点追问 · 28 秒](https://kaopubear.top/bear-learn-map/#film-memory) | [在聚焦视图和完整图谱间切换](https://kaopubear.top/bear-learn-map/maps/memory.html) |
-| A 和 B 附近，哪边的山坡更陡？ | [读懂一张等高线图 · 28 秒](https://kaopubear.top/bear-learn-map/#film-slope) | [查看原图](https://kaopubear.top/bear-learn-map/maps/contours.png) · [打开读图结果](https://kaopubear.top/bear-learn-map/maps/slope.html) |
+| 为什么 KV Cache 能加快生成，却更占显存？ | [从问题到知识地图 · 约 21 秒](https://kaopubear.top/bear-learn-map/#film-cache) | [第一轮地图](https://kaopubear.top/bear-learn-map/maps/cache.html) |
+| 选中「算清显存账单」后，怎样沿用前一轮的地图？ | [沿着一个节点追问 · 约 19 秒](https://kaopubear.top/bear-learn-map/#film-memory) | [在聚焦视图和完整图谱间切换](https://kaopubear.top/bear-learn-map/maps/memory.html) |
+| A 和 B 附近，哪边的山坡更陡？ | [读懂一张等高线图 · 约 19 秒](https://kaopubear.top/bear-learn-map/#film-slope) | [查看原图](https://kaopubear.top/bear-learn-map/maps/contours.png) · [打开读图结果](https://kaopubear.top/bear-learn-map/maps/slope.html) |
 
 三支短片取自 DeepSeek Harness 实测，已剪去生成时的等待过程。公开地图经文字和计算校订，保留原有节点关系。显存示例采用假设配置，给出的是键和值的理论存储量。可对照 [Hugging Face 缓存说明](https://huggingface.co/docs/transformers/en/cache_explanation) 理解计算原理。
 
