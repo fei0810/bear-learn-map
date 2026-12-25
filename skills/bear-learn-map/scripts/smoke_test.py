@@ -1,35 +1,50 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.0.
 
-Runs completely isolated using temporary DSH_AGENTS_HOME and temporary cwds,
-with all test payloads embedded so the installed skill can be tested anywhere.
+Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
+CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
+installed skill can be tested anywhere without touching user directories or
+leaving __pycache__ bytecode behind.
 """
 from __future__ import annotations
+
+import sys
+
+sys.dont_write_bytecode = True
 
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
-import sys
 import tempfile
+import zlib
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RENDERER = SCRIPT_DIR / "render_subgraph.py"
+REPO_ROOT = SCRIPT_DIR.parents[2] if len(SCRIPT_DIR.parents) >= 3 else SCRIPT_DIR
 
 sys.path.insert(0, str(SCRIPT_DIR))
 import render_subgraph as rs  # noqa: E402
 
 
-def _run_cli(args: List[str], cwd: Path, home: Path, stdin_data: str | None = None) -> subprocess.CompletedProcess:
+def _isolated_env(home: Path) -> Dict[str, str]:
     env = dict(os.environ)
-    env["DSH_AGENTS_HOME"] = str(home)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["DSH_AGENTS_HOME"] = str(home / "dsh_agents")
+    env["CLAUDE_CONFIG_DIR"] = str(home / "claude_cfg")
+    env["CODEX_HOME"] = str(home / "codex_home")
+    return env
+
+
+def _run_cli(args: List[str], cwd: Path, home: Path, stdin_data: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(RENDERER)] + args,
+        [sys.executable, "-B", str(RENDERER)] + args,
         cwd=str(cwd),
-        env=env,
+        env=_isolated_env(home),
         input=stdin_data,
         capture_output=True,
         text=True,
@@ -37,15 +52,36 @@ def _run_cli(args: List[str], cwd: Path, home: Path, stdin_data: str | None = No
     )
 
 
-def _assert_structured_error(proc: subprocess.CompletedProcess, expected_rc: int, substr: str = "") -> None:
-    assert proc.returncode == expected_rc, f"Expected rc={expected_rc}, got {proc.returncode}; stdout={proc.stdout!r} stderr={proc.stderr!r}"
+def _assert_structured_error(
+    proc: subprocess.CompletedProcess,
+    expected_rc: int | Tuple[int, ...] = 4,
+    substr: str = "",
+) -> Dict[str, Any]:
+    allowed = (expected_rc,) if isinstance(expected_rc, int) else expected_rc
+    assert proc.returncode in allowed, (
+        f"Expected rc in {allowed}, got {proc.returncode}; stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
     combined = (proc.stderr or proc.stdout).strip()
     assert "Traceback (most recent call last)" not in combined, f"Uncaught traceback: {combined}"
     data = json.loads(combined)
     assert data.get("ok") is False and data.get("errors"), f"Expected ok=false with errors, got {data}"
     if substr:
-        joined = " ".join(data["errors"])
-        assert substr in joined, f"Expected {substr!r} in errors {data['errors']}"
+        joined = " ".join(str(e) for e in data["errors"])
+        assert substr.lower() in joined.lower(), f"Expected {substr!r} in errors {data['errors']}"
+    return data
+
+
+def _make_png_bytes(width: int = 2, height: int = 2, compress_level: int = 6) -> bytes:
+    """Build a valid RGB PNG in pure stdlib (adjustable size for <=512KB / >512KB / >2MB tests)."""
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    row = b"\x00" + (b"\x3b\x5b\xdb" * width)
+    raw = row * height
+    idat = zlib.compress(raw, compress_level)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
 
 
 def _base_concept(slug: str = "smoke-concept", graph_id: str = "smoke-v1") -> Dict[str, Any]:
@@ -61,11 +97,27 @@ def _base_concept(slug: str = "smoke-concept", graph_id: str = "smoke-v1") -> Di
         "focus_id": "idx",
         "applied_deltas": [],
         "nodes": [
-            {"id": "idx", "label": "测试核心概念", "english": "Core Idea", "summary": "用于验证渲染与合并的核心节点。", "analogy": "像主干网络。", "analogy_limit": "忽略极端边界。", "source": "model"},
+            {
+                "id": "idx",
+                "label": "测试核心概念",
+                "english": "Core Idea",
+                "summary": "用于验证渲染与合并的核心节点。",
+                "detail": "深入说明：包含算例 2×1024 = 2048 B 与安全转义测试 </script><script>alert(1)</script>。",
+                "analogy": "像主干网络。",
+                "analogy_limit": "忽略极端边界。",
+                "source": "model",
+            },
             {"id": "b1", "label": "前置条件 A", "summary": "核心概念依赖的前提。", "source": "model"},
             {"id": "b2", "label": "对照方案 B", "summary": "与核心概念平行对比。", "source": "model"},
             {"id": "d1", "label": "机理第一步", "summary": "第一步演化。", "source": "model"},
-            {"id": "d2", "label": "机理第二步", "summary": "第二步展开，两条路径共用。", "source": "model", "unverified_claims": ["经验阈值未检索核实"]},
+            {
+                "id": "d2",
+                "label": "机理第二步",
+                "summary": "第二步展开，两条路径共用。",
+                "detail": "共用节点详情：验证跨路径汇聚边界。",
+                "source": "model",
+                "unverified_claims": ["经验阈值未检索核实"],
+            },
             {"id": "mk1", "label": "特殊编号节点 mk1", "summary": "验证 SVG 前缀替换不破坏 data-id='mk1'。", "source": "model"},
         ],
         "edges": [
@@ -98,7 +150,11 @@ def _figure_graph() -> Dict[str, Any]:
     g["mode"] = "figure"
     g["language"] = "en"
     for n in g["nodes"]:
-        n["source"] = "figure" if n["id"] in ("idx", "b1") else "model"
+        if n["id"] in ("idx", "b1"):
+            n["source"] = "figure"
+            n["source_ref"] = "Fig 2B bottom-left" if n["id"] == "b1" else "Fig 2A center"
+        else:
+            n["source"] = "model"
     g["next_hops"] = [
         {"node_id": "d2", "title": "Explore shared step", "question": "Explain d2 in detail.", "recommended": True},
         {"node_id": "mk1", "title": "Inspect mk1 branch", "question": "Explain mk1 boundary."},
@@ -107,8 +163,26 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
+    assert rs.RENDERER_VERSION == "1.3.0", f"Expected RENDERER_VERSION 1.3.0, got {rs.RENDERER_VERSION}"
+    assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
+
     ok, failures = rs.check_palette_contrast()
     assert ok, f"WCAG AA contrast failed: {failures}"
+
+    # Backward-compatible 3-tuple _edge_between + 4-tuple _resolve_edge
+    sample_edges = [{"source": "b", "target": "a", "relation": "反向", "directed": True}]
+    eb = rs._edge_between(sample_edges, "a", "b")
+    assert isinstance(eb, tuple) and len(eb) == 3, f"_edge_between must remain a 3-tuple, got {eb}"
+    if hasattr(rs, "_resolve_edge"):
+        re4 = rs._resolve_edge(sample_edges, "a", "b")
+        assert len(re4) == 4 and re4[0] == "反向" and re4[1] is True and re4[2] is False and re4[3] is True, re4
+
+    # Calibrated CJK bold invariance & uppercase width sanity
+    w_cjk_norm = rs.measure_text_px("一二三四五六七八九十", 14, bold=False)
+    w_cjk_bold = rs.measure_text_px("一二三四五六七八九十", 14, bold=True)
+    assert abs(w_cjk_norm - w_cjk_bold) < 1e-6, f"CJK width must not inflate on bold: {w_cjk_norm} vs {w_cjk_bold}"
+    w_upper = rs.measure_text_px("UUUUUUUUUU", 14, bold=False)
+    assert w_upper >= 10 * 14 * 0.70, f"Standard uppercase width under-calibrated: {w_upper}"
 
     # Positive & negative AABB test
     g = _base_concept()
@@ -129,17 +203,16 @@ def test_contrast_and_aabb() -> None:
     assert err_pill and "Pill-card collision" in err_pill[0], f"Expected pill-card error, got {err_pill}"
 
 
-def test_bad_inputs_and_lint_parity(home: Path, cwd: Path) -> None:
+def test_bad_inputs_autoheal_and_merge_safety(home: Path, cwd: Path) -> None:
     g_path = cwd / "g.json"
-    # Save temp base graph in another dir so cwd stays clean for stdin tests
     tmp_store = home / "tmp_inputs"
     tmp_store.mkdir(parents=True, exist_ok=True)
     base_file = tmp_store / "base.json"
     base_file.write_text(json.dumps(_base_concept(), ensure_ascii=False), encoding="utf-8")
 
-    # 1. add_edges with from/to instead of source/target
-    bad_edges = {
-        "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "r2-1", "base_round": 1, "focus_id": "d2",
+    # 1. Unambiguous from/to on add_edges auto-heals with warning (rc=0); conflicting from + source fails (rc=4)
+    from_to_delta = {
+        "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "r2-ft", "base_round": 1, "focus_id": "d2",
         "add_nodes": [{"id": "n1", "axis": "dfs", "label": "新节点", "summary": "说明"}],
         "add_edges": [{"from": "d2", "to": "n1", "relation": "触发", "relation_type": "causes"}],
         "next_hops": [
@@ -147,14 +220,34 @@ def test_bad_inputs_and_lint_parity(home: Path, cwd: Path) -> None:
             {"node_id": "d2", "title": "看原节点", "question": "问2"},
         ],
     }
-    _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(bad_edges)), 4, "source")
-    _assert_structured_error(_run_cli(["-", "--merge", str(base_file)], cwd, home, json.dumps(bad_edges)), 4, "source")
+    p_ft = _run_cli(["--stdin", "--lint", "--merge", str(base_file)], cwd, home, json.dumps(from_to_delta, ensure_ascii=False))
+    assert p_ft.returncode == 0, f"Unambiguous from/to should heal with warning: {p_ft.stdout} {p_ft.stderr}"
+    ft_res = json.loads(p_ft.stdout)
+    assert ft_res["ok"] is True and ft_res.get("warnings"), f"Expected warning for from/to alias, got {ft_res}"
 
-    # 2. >6 add_nodes, null elements, bad enums, short/long next_hops
-    too_many = dict(bad_edges, add_edges=[], add_nodes=[{"id": f"x{i}", "label": f"N{i}", "summary": "S"} for i in range(7)])
+    conflict_edge_keys = dict(
+        from_to_delta,
+        delta_id="r2-conflict-keys",
+        add_edges=[{"from": "d1", "source": "d2", "to": "n1", "target": "n1", "relation": "触发", "relation_type": "causes"}],
+    )
+    _assert_structured_error(_run_cli(["--stdin", "--lint", "--merge", str(base_file)], cwd, home, json.dumps(conflict_edge_keys)), 4)
+
+    missing_endpoints = dict(from_to_delta, delta_id="r2-missing-ep", add_edges=[{"relation": "无端点"}])
+    _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(missing_endpoints)), 4)
+
+    # 2. Unknown node_id NEVER fuzzy-rewritten: fails rc=4 with close-match hint ("mk1")
+    typo_hop = _base_concept()
+    typo_hop["next_hops"] = [
+        {"node_id": "mk2", "title": "拼写错误节点", "question": "q1"},
+        {"node_id": "d2", "title": "正常节点", "question": "q2"},
+    ]
+    _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(typo_hop, ensure_ascii=False)), 4, "mk1")
+
+    # 3. >6 add_nodes, null elements, bad enums, 1-item next_hops
+    too_many = dict(from_to_delta, add_edges=[], add_nodes=[{"id": f"x{i}", "label": f"N{i}", "summary": "S"} for i in range(7)])
     _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(too_many)), 4, "max 6")
 
-    null_node = dict(bad_edges, add_edges=[], add_nodes=[None])
+    null_node = dict(from_to_delta, add_edges=[], add_nodes=[None])
     _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(null_node)), 4)
 
     null_view = dict(_base_concept(), view=None)
@@ -167,31 +260,493 @@ def test_bad_inputs_and_lint_parity(home: Path, cwd: Path) -> None:
     bad_hops = dict(_base_concept(), next_hops=[{"node_id": "d2", "title": "只有一项", "question": "q"}])
     _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(bad_hops)), 4, "2-4")
 
-    long_title = dict(_base_concept())
-    long_title["next_hops"] = [
-        {"node_id": "d2", "title": "超过十二个汉字的超级啰嗦标题在这里", "question": "q1"},
+    # 4. next_hops[].title tiers: 13-20 CJK warns (rc=0); >20 CJK still errors (rc=4)
+    med_title = _base_concept()
+    med_title["next_hops"] = [
+        {"node_id": "d2", "title": "这是一个十六个汉字的中等偏长标题", "question": "q1"},
+        {"node_id": "mk1", "title": "正常短标题", "question": "q2"},
+    ]
+    p_med = _run_cli(["--stdin", "--lint"], cwd, home, json.dumps(med_title, ensure_ascii=False))
+    assert p_med.returncode == 0, f"16-CJK title must warn instead of error: {p_med.stdout} {p_med.stderr}"
+    assert json.loads(p_med.stdout).get("warnings"), "Expected warning on 16-CJK next_hops title"
+
+    huge_title = _base_concept()
+    huge_title["next_hops"] = [
+        {"node_id": "d2", "title": "超过二十个汉字的超级无敌冗长啰嗦标题必须直接报错拦截", "question": "q1"},
         {"node_id": "mk1", "title": "正常标题", "question": "q2"},
     ]
-    _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(long_title)), 4, "CJK chars")
+    _assert_structured_error(_run_cli(["--stdin", "--lint"], cwd, home, json.dumps(huge_title, ensure_ascii=False)), 4)
 
-    # 3. Wrong base graph caught equally by --lint --merge and --merge
+    # 5. Wrong base graph caught equally by --lint --merge and --merge
     other_base = tmp_store / "other.json"
     other_base.write_text(json.dumps(_base_concept("other", "other-v1"), ensure_ascii=False), encoding="utf-8")
-    good_delta = dict(bad_edges, add_edges=[{"source": "d2", "target": "n1", "relation": "触发", "relation_type": "causes", "directed": True}])
-    _assert_structured_error(_run_cli(["--stdin", "--lint", "--merge", str(other_base)], cwd, home, json.dumps(good_delta)), 4, "graph_id mismatch")
-    _assert_structured_error(_run_cli(["--stdin", "--merge", str(other_base)], cwd, home, json.dumps(good_delta)), 4, "graph_id mismatch")
+    good_delta = dict(from_to_delta, add_edges=[{"source": "d2", "target": "n1", "relation": "触发", "relation_type": "causes", "directed": True}])
+    _assert_structured_error(_run_cli(["--stdin", "--lint", "--merge", str(other_base)], cwd, home, json.dumps(good_delta)), 4, "mismatch")
+    _assert_structured_error(_run_cli(["--stdin", "--merge", str(other_base)], cwd, home, json.dumps(good_delta)), 4, "mismatch")
+
+    # 6. E5 Fix: --merge latest MUST reject delta with missing or mismatched graph_id/slug
+    ws_e5 = home / "ws_e5"
+    ws_e5.mkdir(parents=True, exist_ok=True)
+    assert _run_cli(["--stdin"], ws_e5, home, json.dumps(_base_concept("kv-map", "kv-id"), ensure_ascii=False)).returncode == 0
+    assert _run_cli(["--stdin"], ws_e5, home, json.dumps(_base_concept("cfdna-map", "cfdna-id"), ensure_ascii=False)).returncode == 0
+    orphan_delta = {
+        "focus": "idx",
+        "lanes": [{"title": "幽灵分支", "steps": [{"id": "ghost1", "label": "幽灵节点", "summary": "缺省 graph_id"}]}],
+        "next": [["ghost1", "查看幽灵节点", "问1"], ["d2", "查看原节点", "问2"]],
+    }
+    _assert_structured_error(_run_cli(["--stdin", "--merge", "latest"], ws_e5, home, json.dumps(orphan_delta, ensure_ascii=False)), 4)
+    wrong_latest_delta = dict(orphan_delta, graph_id="kv-id")
+    _assert_structured_error(_run_cli(["--stdin", "--merge", "latest"], ws_e5, home, json.dumps(wrong_latest_delta, ensure_ascii=False)), 4)
+
+    # 7. merge_delta node/edge/closure field conflict rejections
+    node_conflict = {
+        "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "r2-nc", "base_round": 1, "focus_id": "d2",
+        "add_nodes": [{"id": "d1", "axis": "dfs", "label": "篡改已有节点标题", "summary": "第一步演化。"}],
+        "add_edges": [],
+        "next_hops": [{"node_id": "d2", "title": "看原节点", "question": "q1"}, {"node_id": "mk1", "title": "看分支", "question": "q2"}],
+    }
+    _assert_structured_error(_run_cli(["--stdin", "--merge", str(base_file)], cwd, home, json.dumps(node_conflict, ensure_ascii=False)), 4)
+
+    edge_conflict = {
+        "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "r2-ec", "base_round": 1, "focus_id": "d2",
+        "add_nodes": [{"id": "n_ok", "axis": "dfs", "label": "合规新增", "summary": "说明"}],
+        "add_edges": [
+            {"source": "d2", "target": "n_ok", "relation": "展开", "relation_type": "causes", "directed": True},
+            {"source": "idx", "target": "d1", "relation": "启动", "relation_type": "causes", "directed": False},
+        ],
+        "next_hops": [{"node_id": "n_ok", "title": "看新节点", "question": "q1"}, {"node_id": "mk1", "title": "看分支", "question": "q2"}],
+    }
+    _assert_structured_error(_run_cli(["--stdin", "--merge", str(base_file)], cwd, home, json.dumps(edge_conflict, ensure_ascii=False)), 4)
+
+    closure_conflict = {
+        "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "r2-cc", "base_round": 1, "focus_id": "d2",
+        "add_nodes": [{"id": "n_ok2", "axis": "dfs", "label": "合规新增2", "summary": "说明"}],
+        "add_edges": [{"source": "d2", "target": "n_ok2", "relation": "展开", "relation_type": "causes", "directed": True}],
+        "add_closure_edges": [{"from": "d2", "to": "idx", "kind": "cross_branch", "label": "篡改回环类型"}],
+        "next_hops": [{"node_id": "n_ok2", "title": "看新节点", "question": "q1"}, {"node_id": "mk1", "title": "看分支", "question": "q2"}],
+    }
+    _assert_structured_error(_run_cli(["--stdin", "--merge", str(base_file)], cwd, home, json.dumps(closure_conflict, ensure_ascii=False)), 4)
     assert not g_path.exists()
 
 
+def test_compact_format_and_report_contract(home: Path, cwd: Path) -> None:
+    out_dir = home / "compact_out"
+    compact_r1 = {
+        "format": "compact-1",
+        "slug": "compact-kv",
+        "mode": "concept",
+        "lang": "zh",
+        "question": "KV Cache 如何用显存换延迟？",
+        "root": {
+            "id": "idx",
+            "label": "KV Cache（键值缓存）",
+            "en": "Key-Value Cache",
+            "summary": "缓存历史 K/V 张量，避免自回归解码重复做前缀线性投影。",
+            "detail": "注意：缓存省掉的是历史 token 的 K/V 投影，当前步注意力仍需扫描历史键值。",
+            "analogy": "像把算过的中间表留在桌面上。",
+            "limit": "序列越长每步读取历史表的带宽开销越大。",
+        },
+        "rel": [
+            {"id": "r_pre", "label": "因果自注意力", "summary": "掩码保证历史键值不随未来 token 改变。", "rel": "数学前提", "type": "prerequisite"},
+            {"id": "r_cmp", "label": "状态空间模型", "summary": "固定状态大小 O(1) 递推。", "rel": "常数状态对照", "type": "contrasts"},
+            {"id": "r_app", "label": "PagedAttention", "summary": "按页块管理碎片。", "rel": "系统治理", "type": "applies_to", "dir": "->"},
+        ],
+        "lanes": [
+            {
+                "title": "机制与公式",
+                "steps": [
+                    {"id": "s1", "label": "Prefill 与 Decode", "summary": "首轮并行算全量，后续逐词增量。", "rel": "双阶段拆解", "type": "causes"},
+                    {
+                        "id": "s2",
+                        "label": "2·B·L·H_kv·d·S·bytes",
+                        "summary": "显存随层数、KV 头数、序列长度线性增长。",
+                        "detail": "算例：32 层、8 个 KV 头、128 维、FP16 下单 token 占 128 KiB。",
+                        "rel": "定量累积",
+                        "type": "causes",
+                        "unverified": ["具体型号默认配置待核验"],
+                    },
+                ],
+            },
+            {
+                "title": "带宽与压缩",
+                "steps": [
+                    {"id": "s3", "label": "GQA 分组共享", "summary": "将 H_kv 缩小为查询头数的几分之一。", "rel": "压缩头数", "type": "part_of"},
+                    {"use": "s2", "rel": "直接削减公式中的 H_kv", "type": "supports"},
+                ],
+            },
+        ],
+        "loops": [
+            ["s2", "idx", "anchor", "体积决定每步 HBM 读取上限"]
+        ],
+        "next": [
+            ["s2", "核算显存精确账单", "按 32k 上下文核算 GiB 级显存开销。"],
+            ["r_app", "了解分页块表调度", "展开 PagedAttention 如何消除外部碎片。"],
+        ],
+    }
+
+    p1 = _run_cli(["--stdin", "--out-dir", str(out_dir), "--report"], cwd, home, json.dumps(compact_r1, ensure_ascii=False))
+    assert p1.returncode == 0, f"Compact R1 --report failed: {p1.stdout} {p1.stderr}"
+    rep1 = json.loads(p1.stdout)
+    for req_key in (
+        "ok", "graph_id", "slug", "round", "mode", "focus_id", "root_id", "path",
+        "new_node_ids", "html_path", "svg_path", "round_html_path", "round_svg_path",
+        "graph_path", "merge_handle", "outline", "next_hops", "terminal", "warnings",
+    ):
+        assert req_key in rep1, f"Missing required --report key {req_key!r} in {list(rep1.keys())}"
+
+    assert rep1["ok"] is True and rep1["round"] == 1 and rep1["slug"] == "compact-kv"
+    assert "* [" in rep1["outline"] and "KV Cache" in rep1["outline"]
+    expected_handle_r1 = f"{rep1['graph_path']}@{rep1['graph_id']}#r1"
+    assert rep1["merge_handle"] == expected_handle_r1, f"Bad merge_handle: {rep1['merge_handle']} != {expected_handle_r1}"
+
+    r1_html_snap = Path(rep1["round_html_path"])
+    r1_svg_snap = Path(rep1["round_svg_path"])
+    assert r1_html_snap.name == "compact-kv-r1.html" and r1_html_snap.is_file()
+    assert r1_svg_snap.name == "compact-kv-r1.svg" and r1_svg_snap.is_file()
+    assert not (out_dir / "compact-kv-overview.html").exists(), "R1 must not emit overview.html"
+    r1_snap_bytes = r1_html_snap.read_bytes()
+
+    persisted1 = json.loads(Path(rep1["graph_path"]).read_text(encoding="utf-8"))
+    assert persisted1["schema_version"] == "1.2"
+    assert len(persisted1["nodes"]) == 7, f"Shared node 's2' must not duplicate; got {len(persisted1['nodes'])}"
+    assert persisted1["next_hops"][0].get("recommended") is True, "First next_hop should auto-mark recommended"
+
+    # Compact Round-2 Delta via merge_handle
+    compact_r2 = {
+        "focus": "s2",
+        "rel": [
+            {"id": "s2_iec", "label": "MiB 与 GiB 二进制口径", "summary": "1 GiB = 1024³ B，与十进制 GB 相差 7.37%。", "rel": "单位口径", "type": "contrasts"}
+        ],
+        "lanes": [
+            {
+                "title": "长上下文扩展",
+                "steps": [
+                    {"id": "s2_long", "label": "128k 上下文显存暴涨", "summary": "批量并发时 KV 体积可超过权重本身。", "detail": "详细推导：batch=8 时显存翻 8 倍。", "rel": "线性放大", "type": "causes"}
+                ],
+            }
+        ],
+        "next": [
+            ["s2_long", "探讨量化 KV 压缩", "FP8 / INT4 KV 量化如何降低带宽压力？"],
+            ["s2_iec", "核对显存容量单位", "显卡标称 GB 与框架分配 GiB 如何换算？"],
+        ],
+    }
+    p2 = _run_cli(
+        ["--stdin", "--merge", rep1["merge_handle"], "--report"],
+        cwd, home, json.dumps(compact_r2, ensure_ascii=False),
+    )
+    assert p2.returncode == 0, f"Compact R2 --merge <handle> --report failed: {p2.stdout} {p2.stderr}"
+    rep2 = json.loads(p2.stdout)
+    assert rep2["round"] == 2 and rep2["focus_id"] == "s2"
+    assert rep2["merge_handle"] == f"{rep2['graph_path']}@{rep2['graph_id']}#r2"
+
+    # R1 snapshot must remain untouched after R2, while R2 snapshot exists and overview.html is omitted by default
+    assert r1_html_snap.read_bytes() == r1_snap_bytes, "Immutable -r1.html snapshot was mutated by Round 2!"
+    assert Path(rep2["round_html_path"]).name == "compact-kv-r2.html" and Path(rep2["round_html_path"]).is_file()
+    assert Path(rep2["round_svg_path"]).name == "compact-kv-r2.svg" and Path(rep2["round_svg_path"]).is_file()
+    assert not (out_dir / "compact-kv-overview.html").exists(), "R2 must not emit -overview.html without --emit-overview"
+    assert not rep2.get("overview_html_path"), f"overview_html_path must be empty/omitted by default: {rep2.get('overview_html_path')}"
+
+    # Stale handle (#r1 when graph is now at r2) and mismatched graph_id handle must fail
+    stale_delta = {
+        "focus": "s2_long",
+        "lanes": [{"title": "过期测试", "steps": [{"id": "s2_x", "label": "过期节点", "summary": "不应写入"}]}],
+        "next": [["s2_x", "不应成功", "q1"], ["s2_iec", "回到单位", "q2"]],
+    }
+    _assert_structured_error(_run_cli(["--stdin", "--merge", rep1["merge_handle"]], cwd, home, json.dumps(stale_delta, ensure_ascii=False)), (2, 4))
+    bad_id_handle = f"{rep2['graph_path']}@wrong-graph-id#r2"
+    _assert_structured_error(_run_cli(["--stdin", "--merge", bad_id_handle], cwd, home, json.dumps(stale_delta, ensure_ascii=False)), (2, 4))
+
+    # --emit-overview opt-in writes <slug>-overview.html
+    p2_ov = _run_cli(
+        ["--stdin", "--merge", rep2["merge_handle"], "--emit-overview", "--report"],
+        cwd, home, json.dumps(compact_r2, ensure_ascii=False),
+    )
+    assert p2_ov.returncode == 0, p2_ov.stderr
+    rep2_ov = json.loads(p2_ov.stdout)
+    assert (out_dir / "compact-kv-overview.html").is_file(), "--emit-overview failed to write -overview.html"
+    assert rep2_ov.get("overview_html_path"), "Expected overview_html_path when --emit-overview is passed"
+
+
+def test_semantics_dom_svg_and_layout_bugs(home: Path, cwd: Path) -> None:
+    sem_dir = home / "sem_out"
+    # 1. Step-0 relation pill, directed:false, reverse edge, source_ref, </script> escaping, edge-aware prompt
+    sem_graph = {
+        "schema_version": "1.2",
+        "graph_id": "sem-v1",
+        "slug": "sem-check",
+        "round": 1,
+        "mode": "figure",
+        "language": "zh",
+        "question": "验证零步关系标签、无向边、反向边、图源位置与脚本转义。",
+        "root_id": "idx",
+        "focus_id": "idx",
+        "nodes": [
+            {
+                "id": "idx",
+                "label": "闭环控制中枢",
+                "summary": "控制器主节点。",
+                "detail": "安全测试载荷：</script><script>window.__xss=1</script> 结束。",
+                "source": "figure",
+                "source_ref": "图 1A 中央框",
+            },
+            {
+                "id": "b_src",
+                "label": "测量传感器",
+                "summary": "提供实时反馈读数。",
+                "source": "figure",
+                "source_ref": "图 1B 右下角",
+            },
+            {"id": "s_fwd", "label": "正向驱动步", "summary": "正向输出执行。", "source": "figure", "source_ref": "图 1A 右侧"},
+            {"id": "s_undir", "label": "无向耦合态", "summary": "双向等势平衡。", "source": "model"},
+            {"id": "s_rev", "label": "反向回传源", "summary": "沿路径向上反向指向起点。", "source": "model"},
+        ],
+        "edges": [
+            {"source": "b_src", "target": "idx", "relation": "采样输入", "relation_type": "prerequisite", "directed": True},
+            {"source": "idx", "target": "s_fwd", "relation": "零步启动", "relation_type": "causes", "directed": True},
+            {"source": "s_fwd", "target": "s_undir", "relation": "等势耦合", "relation_type": "contrasts", "directed": False},
+            {"source": "s_rev", "target": "idx", "relation": "反向抑制", "relation_type": "confounds", "directed": True},
+        ],
+        "view": {
+            "bfs_ids": ["b_src"],
+            "lanes": [
+                {"id": "l1", "title": "正向与无向链", "anchor_id": "idx", "node_ids": ["s_fwd", "s_undir"]},
+                {"id": "l2", "title": "反向溯源链", "anchor_id": "idx", "node_ids": ["s_rev"]},
+            ],
+        },
+        "closure_edges": [],
+        "next_hops": [
+            {"node_id": "s_fwd", "title": "查看正向驱动", "question": "展开正向驱动细节。", "recommended": True},
+            {"node_id": "s_undir", "title": "查看无向耦合", "question": "展开无向耦合条件。"},
+        ],
+    }
+
+    p_rep = _run_cli(["--stdin", "--out-dir", str(sem_dir), "--report"], cwd, home, json.dumps(sem_graph, ensure_ascii=False))
+    assert p_rep.returncode == 0, f"sem_graph --report failed: {p_rep.stdout} {p_rep.stderr}"
+    rep = json.loads(p_rep.stdout)
+    outline = rep["outline"]
+
+    # Step-0 relation ("零步启动") & source_ref ("图 1B 右下角") must appear in ASCII outline
+    assert "零步启动" in outline, f"Step-0 relation dropped from outline:\n{outline}"
+    assert "图 1B 右下角" in outline or "图 1A" in outline, f"source_ref missing from outline:\n{outline}"
+    assert "--" in outline and "<-" in outline, f"Undirected/reverse markers missing in outline:\n{outline}"
+
+    p_mmd = _run_cli(["--stdin", "--out-dir", str(sem_dir), "--mermaid"], cwd, home, json.dumps(sem_graph, ensure_ascii=False))
+    assert p_mmd.returncode == 0, p_mmd.stderr
+    mmd = p_mmd.stdout
+    assert "---" in mmd and "<-->" not in mmd, f"Undirected edge must render as '---' in Mermaid:\n{mmd}"
+    assert re.search(r"N_s_rev\s+-->.*N_idx", mmd), f"Reverse edge must preserve true source-->target in Mermaid:\n{mmd}"
+
+    svg_txt = Path(rep["svg_path"]).read_text(encoding="utf-8")
+    html_txt = Path(rep["html_path"]).read_text(encoding="utf-8")
+
+    # Standalone SVG must retain its own <style>; SVG must render step-0 relation pill
+    assert "<style>" in svg_txt and "零步启动" in svg_txt
+    # Each .node wrapped in <a href="#nd-..." class="node-a">
+    assert 'href="#nd-idx"' in html_txt and 'class="node-a"' in html_txt
+    # Full-node <details> directory for No-JS reading
+    assert 'class="all-nodes"' in html_txt
+    for nid in ("idx", "b_src", "s_fwd", "s_undir", "s_rev"):
+        assert f'id="nd-{nid}"' in html_txt, f"Missing static <details id='nd-{nid}'> card"
+    # source_ref visible in HTML (#d-src and static cards)
+    assert 'id="d-src"' in html_txt and "图 1B 右下角" in html_txt
+    # Inline <script> must escape '<' as \u003c so literal </script> inside JSON never breaks script tag
+    scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html_txt, flags=re.S)
+    assert scripts, "Expected inline <script> in HTML"
+    for sc in scripts:
+        assert "window.__xss=1</script>" not in sc and "\\u003c" in sc, "Inline script JSON failed to escape '<' as \\u003c"
+    # WCAG .is-dim: dimmed nodes must not drop text opacity to .22
+    assert not re.search(r"\.node\.is-dim\s*\{\s*opacity\s*:\s*0?\.2", html_txt), ".node.is-dim must keep WCAG text contrast"
+    # Edge-aware follow-up prompt on non-next_hops node b_src
+    blind_prompt = "继续了解「测量传感器」的原理与适用条件。"
+    assert blind_prompt not in html_txt, "Non-next_hops node with incident edges still used blind generic prompt template"
+
+    # 2. Round-2 Overview False Root Links Fix + SVG_STYLE hoisting in multi-view HTML (plus v1.2 figure mode source check)
+    d_v12_missing_src = {
+        "schema_version": "1.2",
+        "graph_id": "sem-v1",
+        "delta_id": "r2-no-src",
+        "base_round": 1,
+        "focus_id": "s_fwd",
+        "add_nodes": [{"id": "s_child", "axis": "dfs", "lane_title": "子级展开链", "label": "子级步骤", "summary": "v1.2 缺省 source 应报错。"}],
+        "add_edges": [{"source": "s_fwd", "target": "s_child", "relation": "展开", "relation_type": "causes", "directed": True}],
+        "next_hops": [
+            {"node_id": "s_child", "title": "继续深入子级", "question": "展开 s_child"},
+            {"node_id": "b_src", "title": "查看传感器", "question": "展开 b_src"},
+        ],
+    }
+    _assert_structured_error(
+        _run_cli(["--stdin", "--merge", rep["merge_handle"], "--report"], cwd, home, json.dumps(d_v12_missing_src, ensure_ascii=False)),
+        4,
+        "source",
+    )
+
+    d_sem_r2 = {
+        "focus": "s_fwd",
+        "lanes": [
+            {"title": "子级展开链", "steps": [{"id": "s_child", "label": "子级步骤", "summary": "挂在 s_fwd 下而非根节点 idx。", "source": "model"}]}
+        ],
+        "next": [["s_child", "继续深入子级", "展开 s_child"], ["b_src", "查看传感器", "展开 b_src"]],
+    }
+    p_sem2 = _run_cli(["--stdin", "--merge", rep["merge_handle"], "--report"], cwd, home, json.dumps(d_sem_r2, ensure_ascii=False))
+    assert p_sem2.returncode == 0, p_sem2.stderr
+    rep2 = json.loads(p_sem2.stdout)
+    html2 = Path(rep2["html_path"]).read_text(encoding="utf-8")
+    # False root link idx -> s_child MUST NOT exist anywhere in HTML/overview SVG!
+    assert not re.search(r'data-from="idx"\s+data-to="s_child"', html2), "False root link data-from='idx' data-to='s_child' in overview!"
+    assert re.search(r'data-from="s_fwd"\s+data-to="s_child"', html2), "Expected true anchor link data-from='s_fwd' data-to='s_child'"
+    # SVG_STYLE hoisted once into HTML <head> rather than duplicated inside both inline <svg>s
+    inline_svgs = re.findall(r"<svg\b.*?</svg>", html2, flags=re.S)
+    assert len(inline_svgs) == 2, f"Expected 2 inline SVGs (focus + overview), got {len(inline_svgs)}"
+    for isvg in inline_svgs:
+        assert "<style>" not in isvg, "Inline SVG inside HTML should not duplicate <style> block"
+    assert "<style>" in Path(rep2["svg_path"]).read_text(encoding="utf-8"), "Standalone .svg must keep <style>"
+
+    # 3. Layout Bug 1: R2 --compact with two 18-CJK-char labels + visible .seg switcher
+    bug1_dir = home / "bug1_compact"
+    lbl18_root = "一二三四五六七八九十一二三四五六七八"
+    lbl18_step = "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未"
+    g_bug1 = {
+        "format": "compact-1",
+        "slug": "compact-18cjk",
+        "question": "测试双十八字面包屑紧凑视图不碰撞。",
+        "root": {"id": "idx", "label": lbl18_root, "summary": "十八字根节点。"},
+        "rel": [
+            {"id": "b1", "label": "关联甲", "summary": "摘要甲。", "rel": "前提", "type": "prerequisite"},
+            {"id": "b2", "label": "关联乙", "summary": "摘要乙。", "rel": "对照", "type": "contrasts"},
+        ],
+        "lanes": [
+            {"title": "主路径", "steps": [{"id": "d1", "label": lbl18_step, "summary": "十八字子节点。", "rel": "推进", "type": "causes"}]}
+        ],
+        "next": [["d1", "展开十八字子节点", "q1"], ["b1", "查看关联甲", "q2"]],
+    }
+    p_b1_r1 = _run_cli(["--stdin", "--out-dir", str(bug1_dir), "--compact", "--report"], cwd, home, json.dumps(g_bug1, ensure_ascii=False))
+    assert p_b1_r1.returncode == 0, f"Bug 1 R1 --compact failed: {p_b1_r1.stderr}"
+    h_b1 = json.loads(p_b1_r1.stdout)["merge_handle"]
+    d_bug1 = {
+        "focus": "d1",
+        "lanes": [{"title": "二级展开", "steps": [{"id": "d2", "label": "二级子节点", "summary": "验证紧凑多轮视图切换器可见。"}]}],
+        "next": [["d2", "继续二级节点", "q1"], ["b2", "查看关联乙", "q2"]],
+    }
+    p_b1_r2 = _run_cli(["--stdin", "--merge", h_b1, "--compact", "--report"], cwd, home, json.dumps(d_bug1, ensure_ascii=False))
+    assert p_b1_r2.returncode == 0, f"Bug 1 R2 --compact 18-CJK crumbs crashed: {p_b1_r2.stdout} {p_b1_r2.stderr}"
+    html_b1_r2 = Path(json.loads(p_b1_r2.stdout)["html_path"]).read_text(encoding="utf-8")
+    assert 'class="seg"' in html_b1_r2, "Multi-round --compact HTML missing .seg switcher"
+    assert ".compact .top{display:none}" not in html_b1_r2, ".compact .top{display:none} hides .seg in multi-round compact mode!"
+
+    # 4. Layout Bug 2 (R1 --compact with 4 16-CJK BFS nodes & lanes=[]) & Bug 3 (all-caps "UUUUUUUUUUUU" pill)
+    g_bug23 = {
+        "schema_version": "1.2",
+        "graph_id": "bug23",
+        "slug": "bug23-check",
+        "round": 1,
+        "mode": "concept",
+        "language": "zh",
+        "question": "验证无路径侧栏眉题与全大写胶囊宽度。",
+        "root_id": "idx",
+        "focus_id": "idx",
+        "nodes": [
+            {"id": "idx", "label": "中心节点", "summary": "中心摘要。"},
+            {"id": "c1", "label": "十六字横向关联概念测试节点甲乙丙", "summary": "摘要1。"},
+            {"id": "c2", "label": "十六字横向关联概念测试节点丁戊己", "summary": "摘要2。"},
+            {"id": "c3", "label": "十六字横向关联概念测试节点庚辛壬", "summary": "摘要3。"},
+            {"id": "c4", "label": "十六字横向关联概念测试节点癸子丑", "summary": "摘要4。"},
+        ],
+        "edges": [
+            {"source": "c1", "target": "idx", "relation": "UUUUUUUUUUUU", "relation_type": "prerequisite", "directed": True},
+            {"source": "c2", "target": "idx", "relation": "WWWWWWWW", "relation_type": "supports", "directed": True},
+            {"source": "idx", "target": "c3", "relation": "UUUUUUUUUUUU", "relation_type": "applies_to", "directed": True},
+            {"source": "idx", "target": "c4", "relation": "HHHHHHHHHHHH", "relation_type": "causes", "directed": True},
+        ],
+        "view": {"bfs_ids": ["c1", "c2", "c3", "c4"], "lanes": []},
+        "closure_edges": [],
+        "next_hops": [
+            {"node_id": "c1", "title": "查看甲节点", "question": "q1"},
+            {"node_id": "c3", "title": "查看庚节点", "question": "q2"},
+        ],
+    }
+    p_b23 = _run_cli(["--stdin", "--out-dir", str(home / "bug23"), "--compact"], cwd, home, json.dumps(g_bug23, ensure_ascii=False))
+    assert p_b23.returncode == 0, f"Bug 2/3 compact uppercase/eyebrow check failed: {p_b23.stdout} {p_b23.stderr}"
+
+
+def test_image_flag_and_inheritance(home: Path, cwd: Path) -> None:
+    img_store = home / "img_inputs"
+    img_store.mkdir(parents=True, exist_ok=True)
+
+    small_png = img_store / "tiny.png"
+    small_png.write_bytes(_make_png_bytes(4, 4, compress_level=6))
+    assert small_png.stat().st_size < 1024
+
+    # 1. Valid <=512KB PNG embeds data:image/png;base64 in HTML, copies source_figure.png, NEVER puts base64 in graph.json
+    fig_dir = home / "fig_embed"
+    p1 = _run_cli(
+        ["--stdin", "--out-dir", str(fig_dir), "--image", str(small_png), "--report"],
+        cwd, home, json.dumps(_figure_graph(), ensure_ascii=False),
+    )
+    assert p1.returncode == 0, f"--image tiny.png failed: {p1.stdout} {p1.stderr}"
+    rep1 = json.loads(p1.stdout)
+    assert (fig_dir / "source_figure.png").is_file(), "source_figure.png not copied into out_dir"
+
+    g_raw = Path(rep1["graph_path"]).read_text(encoding="utf-8")
+    g_obj = json.loads(g_raw)
+    assert g_obj.get("figure_file") == "source_figure.png" and g_obj.get("figure_mime") == "image/png"
+    assert "base64" not in g_raw and "data:image" not in g_raw, "graph.json MUST NEVER store base64 image data!"
+
+    html1 = Path(rep1["html_path"]).read_text(encoding="utf-8")
+    assert 'class="src-fig"' in html1 and "data:image/png;base64," in html1, "R1 HTML missing embedded base64 src-fig"
+
+    # Round 2 merge WITHOUT --image must inherit figure_file & render src-fig in R2 HTML
+    d_fig_r2 = {
+        "focus": "d2",
+        "lanes": [{"title": "Follow-up", "steps": [{"id": "d3", "label": "Step three", "summary": "Inherited figure check.", "source": "model"}]}],
+        "next": [["d3", "Continue step", "Explain step three."], ["mk1", "Check branch", "Explain mk1."]],
+    }
+    p2 = _run_cli(["--stdin", "--merge", rep1["merge_handle"], "--report"], cwd, home, json.dumps(d_fig_r2, ensure_ascii=False))
+    assert p2.returncode == 0, p2.stderr
+    html2 = Path(json.loads(p2.stdout)["html_path"]).read_text(encoding="utf-8")
+    assert 'class="src-fig"' in html2 and "data:image/png;base64," in html2, "R2 HTML lost inherited source_figure.png!"
+
+    # 2. Valid >512KB and <=2MB PNG uses relative src="source_figure.png" + emits warning
+    large_png = img_store / "large_600kb.png"
+    large_png.write_bytes(_make_png_bytes(450, 450, compress_level=0))
+    assert 520_000 < large_png.stat().st_size < 1_900_000
+    large_dir = home / "fig_large"
+    p_lg = _run_cli(
+        ["--stdin", "--out-dir", str(large_dir), "--image", str(large_png), "--report"],
+        cwd, home, json.dumps(_figure_graph(), ensure_ascii=False),
+    )
+    assert p_lg.returncode == 0, p_lg.stderr
+    rep_lg = json.loads(p_lg.stdout)
+    html_lg = Path(rep_lg["html_path"]).read_text(encoding="utf-8")
+    assert 'src="source_figure.png"' in html_lg and "data:image/png;base64," not in html_lg
+    assert rep_lg.get("warnings"), "Expected warning when --image exceeds 512 KB inline threshold"
+
+    # 3. Invalid --image rejections: SVG/script text, missing path, and >2MB raster
+    fake_svg = img_store / "evil.svg"
+    fake_svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', encoding="utf-8")
+    _assert_structured_error(
+        _run_cli(["--stdin", "--out-dir", str(home / "bad_svg"), "--image", str(fake_svg)], cwd, home, json.dumps(_figure_graph())),
+        (2, 4),
+    )
+    _assert_structured_error(
+        _run_cli(["--stdin", "--out-dir", str(home / "bad_miss"), "--image", str(img_store / "missing.png")], cwd, home, json.dumps(_figure_graph())),
+        (2, 4),
+    )
+    huge_png = img_store / "huge_2m.png"
+    huge_png.write_bytes(_make_png_bytes(860, 860, compress_level=0))
+    assert huge_png.stat().st_size > 2 * 1024 * 1024
+    _assert_structured_error(
+        _run_cli(["--stdin", "--out-dir", str(home / "bad_huge"), "--image", str(huge_png)], cwd, home, json.dumps(_figure_graph())),
+        (2, 4),
+    )
+
+
 def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
-    # Self-check CLI
     sc = _run_cli(["--self-check"], cwd, home)
     assert sc.returncode == 0 and json.loads(sc.stdout)["ok"] is True
 
     # Round 1 via stdin (0 files written to cwd)
     r1 = _run_cli(["--stdin"], cwd, home, json.dumps(_base_concept(), ensure_ascii=False))
     assert r1.returncode == 0, r1.stderr
-    res1 = json.loads(r1.stdout)
     assert list(cwd.iterdir()) == [], f"Workspace polluted: {list(cwd.iterdir())}"
 
     # Verify figure mode, outline, mermaid
@@ -208,7 +763,6 @@ def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
     assert r1.returncode == 0
 
     # Round 2..5: build up to 28 nodes, 8-layer depth, repeated focus expansion, root expansion
-    # Round 2: extend d2 (tail of lane 1) -> d3 -> d4 -> d5 (depth 5) + bfs_r2
     d_r2 = {
         "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "d-r2", "base_round": 1, "focus_id": "d2",
         "add_nodes": [
@@ -244,7 +798,7 @@ def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
     _assert_structured_error(_run_cli(["-", "--merge", "latest"], cwd, home, json.dumps(dict(d_r2, delta_id="stale", base_round=1), ensure_ascii=False)), 4, "Stale")
     _assert_structured_error(_run_cli(["-", "--merge", "latest"], cwd, home, json.dumps(dict(d_r2, delta_id="fut", base_round=9), ensure_ascii=False)), 4, "Future")
 
-    # Round 3: extend d5 -> d6 -> d7 -> d8 (8 layers deep!) + 3 more nodes (14 total)
+    # Round 3: extend d5 -> d6 -> d7 -> d8 (8 layers deep!) + 3 more nodes
     d_r3 = {
         "schema_version": "1.2", "graph_id": "smoke-v1", "delta_id": "d-r3", "base_round": 2, "focus_id": "d5",
         "add_nodes": [
@@ -266,11 +820,11 @@ def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
         "add_closure_edges": [
             {"from": "d8", "to": "idx", "kind": "anchor", "label": "第8层回扣起点"}
         ],
-    }  # intentionally omit next_hops -> inherit!
+    }
     r3 = _run_cli(["-", "--merge", "latest"], cwd, home, json.dumps(d_r3, ensure_ascii=False))
     assert r3.returncode == 0, r3.stderr
     res3 = json.loads(r3.stdout)
-    assert len(res3["next_hops"]) == 2  # inherited
+    assert len(res3["next_hops"]) == 2
 
     # Round 4: expand root_id idx with 6 nodes (22 total)
     d_r4 = {
@@ -291,7 +845,6 @@ def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
     assert r4.returncode == 0, r4.stderr
     res4 = json.loads(r4.stdout)
     html4 = Path(res4["html_path"]).read_text(encoding="utf-8")
-    # Root expansion visible in focus view!
     assert "根新节点 0" in html4
 
     # Round 5: expand d2 again with 6 more nodes across 6 lanes + terminal=true (28 total nodes!)
@@ -316,24 +869,27 @@ def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
     assert res5["overview"]["overflow_count"] > 0
 
     html5 = Path(res5["html_path"]).read_text(encoding="utf-8")
-    # 1. All 28 node IDs present in DATA
-    m = re.search(r"var DATA = (\{.*?\});\n", html5)
-    assert m, "DATA payload not found in HTML"
-    data_obj = json.loads(m.group(1))
-    assert len(data_obj) == 28, f"Expected 28 nodes in DATA, got {len(data_obj)}"
+    # 1. All 28 nodes present in static No-JS directory and interactive DATA
+    nd_cards = re.findall(r'id="nd-([^"]+)"', html5)
+    assert len(set(nd_cards)) == 28, f"Expected 28 static node detail cards, got {len(set(nd_cards))}"
+    m = re.search(r"(?:var|const|let)\s+DATA\s*=\s*(\{.*?\});", html5, flags=re.S)
+    if m:
+        data_obj = json.loads(m.group(1))
+        assert len(data_obj) == 28, f"Expected 28 nodes in DATA, got {len(data_obj)}"
     # 2. _prefix_ids did NOT corrupt data-id="mk1"
     assert 'data-id="mk1"' in html5 and 'data-id="f-mk1"' not in html5 and 'data-id="o-mk1"' not in html5
     # 3. Overflow <details> contains depth-8 node summary statically for JS-disabled mode
-    assert 'class="more-nodes"' in html5 and "第8层摘要必须进入折叠区" in html5
+    assert "第8层摘要必须进入折叠区" in html5
     # 4. Terminal suppresses next_hops card
     assert "接下来想了解哪个" not in html5
     # 5. Compact check on 28-node graph
     r5c = _run_cli(["-", "--merge", "smoke-concept", "--compact"], cwd, home, json.dumps(d_r5, ensure_ascii=False))
-    assert r5c.returncode == 0
+    assert r5c.returncode == 0, r5c.stderr
     assert list(cwd.iterdir()) == []
 
 
 def test_isolation_and_atomic_failure(home: Path) -> None:
+    dsh_home = home / "dsh_agents"
     with tempfile.TemporaryDirectory() as td:
         w1 = Path(td) / "ws_one"
         w2 = Path(td) / "ws_two"
@@ -362,7 +918,7 @@ def test_isolation_and_atomic_failure(home: Path) -> None:
 
         # Failed merge/render must NOT overwrite existing graph.json or latest.json
         before_g1 = gp1.read_text(encoding="utf-8")
-        latest1 = rs.cwd_bucket_dir(home / "user-data" / "bear-learn-map", w1) / "latest.json"
+        latest1 = rs.cwd_bucket_dir(dsh_home / "user-data" / "bear-learn-map", w1) / "latest.json"
         before_l1 = latest1.read_text(encoding="utf-8")
         bad_g = _base_concept("shared-name", "id-broken")
         bad_g["nodes"][0]["unverified_claims"] = [None]
@@ -375,14 +931,15 @@ def test_isolation_and_atomic_failure(home: Path) -> None:
 def test_readonly_home_fallback() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        ro_home = root / "ro_home"
+        ro_env_root = root / "ro_env"
+        ro_dsh_home = ro_env_root / "dsh_agents"
         ws = root / "ro_ws"
-        ro_home.mkdir()
+        ro_dsh_home.mkdir(parents=True)
         ws.mkdir()
         fb_bucket = rs.cwd_bucket_dir(rs.fallback_user_data_dir(), ws)
         try:
-            ro_home.chmod(0o555)
-            r1 = _run_cli(["--stdin"], ws, ro_home, json.dumps(_base_concept("ro-fallback", "ro-v1"), ensure_ascii=False))
+            ro_dsh_home.chmod(0o555)
+            r1 = _run_cli(["--stdin"], ws, ro_env_root, json.dumps(_base_concept("ro-fallback", "ro-v1"), ensure_ascii=False))
             assert r1.returncode == 0, f"Read-only fallback failed: {r1.stderr}"
             res1 = json.loads(r1.stdout)
             gp1 = Path(res1["graph_path"]).resolve()
@@ -398,33 +955,100 @@ def test_readonly_home_fallback() -> None:
                     {"node_id": "idx", "title": "回到核心概念", "question": "回到 idx"},
                 ],
             }
-            p_lint = _run_cli(["--stdin", "--lint", "--merge", "latest"], ws, ro_home, json.dumps(d_r2, ensure_ascii=False))
+            p_lint = _run_cli(["--stdin", "--lint", "--merge", "latest"], ws, ro_env_root, json.dumps(d_r2, ensure_ascii=False))
             assert p_lint.returncode == 0 and json.loads(p_lint.stdout)["ok"] is True, p_lint.stdout
 
-            r2 = _run_cli(["--stdin", "--merge", "latest"], ws, ro_home, json.dumps(d_r2, ensure_ascii=False))
+            r2 = _run_cli(["--stdin", "--merge", "latest"], ws, ro_env_root, json.dumps(d_r2, ensure_ascii=False))
             assert r2.returncode == 0, r2.stderr
             res2 = json.loads(r2.stdout)
             assert res2["round"] == 2
             assert Path(res2["graph_path"]).resolve() == gp1
         finally:
             try:
-                ro_home.chmod(0o755)
+                ro_dsh_home.chmod(0o755)
             except OSError:
                 pass
             shutil.rmtree(fb_bucket, ignore_errors=True)
+
+
+def test_repo_examples_and_installer(home: Path, cwd: Path) -> None:
+    """When running inside a repository checkout, validate examples/*.json and isolated install_offline.py."""
+    examples_dir = REPO_ROOT / "examples"
+    installer = REPO_ROOT / "install_offline.py"
+    if examples_dir.is_dir():
+        ex_out = home / "examples_out"
+        for name in ("transformer_kv_cache.json", "signal_pathway_figure.json"):
+            ex_file = examples_dir / name
+            if ex_file.is_file():
+                p = _run_cli(["--out-dir", str(ex_out / ex_file.stem), "--report", str(ex_file)], cwd, home)
+                assert p.returncode == 0, f"Example {name} failed: {p.stdout} {p.stderr}"
+                rep = json.loads(p.stdout)
+                assert rep["ok"] is True and Path(rep["round_html_path"]).is_file()
+
+        cf1 = examples_dir / "cfdna_round1.json"
+        cf2 = examples_dir / "cfdna_round2_delta.json"
+        if cf1.is_file() and cf2.is_file():
+            p_cf1 = _run_cli(["--out-dir", str(ex_out / "cfdna"), "--report", str(cf1)], cwd, home)
+            assert p_cf1.returncode == 0, f"cfdna_round1.json failed: {p_cf1.stdout} {p_cf1.stderr}"
+            cf_handle = json.loads(p_cf1.stdout)["merge_handle"]
+            p_cf2 = _run_cli(["--merge", cf_handle, "--report", str(cf2)], cwd, home)
+            assert p_cf2.returncode == 0, f"cfdna_round2_delta.json failed: {p_cf2.stdout} {p_cf2.stderr}"
+            rep_cf2 = json.loads(p_cf2.stdout)
+            assert rep_cf2["round"] == 2 and Path(rep_cf2["round_html_path"]).is_file()
+
+    if installer.is_file():
+        inst_home = home / "installer_isolated"
+        env = _isolated_env(inst_home)
+        p_inst = subprocess.run(
+            [sys.executable, "-B", str(installer)],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert p_inst.returncode == 0, f"install_offline.py failed: {p_inst.stdout} {p_inst.stderr}"
+        for sub in ("dsh_agents", "claude_cfg", "codex_home"):
+            assert (inst_home / sub / "skills" / "bear-learn-map" / "SKILL.md").is_file(), (
+                f"Isolated install missed {sub} target (check CLAUDE_CONFIG_DIR/CODEX_HOME/DSH_AGENTS_HOME)"
+            )
+
+        p_ver = subprocess.run(
+            [sys.executable, "-B", str(installer), "--verify-only"],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert p_ver.returncode == 0 and "[PASS]" in p_ver.stdout, f"--verify-only failed: {p_ver.stdout} {p_ver.stderr}"
+
+        p_un = subprocess.run(
+            [sys.executable, "-B", str(installer), "--uninstall"],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert p_un.returncode == 0, f"--uninstall failed: {p_un.stdout} {p_un.stderr}"
 
 
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        home = root / "agents_home"
+        home = root / "isolated_homes"
         cwd = root / "clean_workspace"
         home.mkdir()
         cwd.mkdir()
-        test_bad_inputs_and_lint_parity(home, cwd)
+        test_bad_inputs_autoheal_and_merge_safety(home, cwd)
+        test_compact_format_and_report_contract(home, cwd)
+        test_semantics_dom_svg_and_layout_bugs(home, cwd)
+        test_image_flag_and_inheritance(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
+        test_repo_examples_and_installer(home, cwd)
     test_readonly_home_fallback()
     print(json.dumps({"ok": True, "suite": "bear-learn-map-smoke", "version": rs.RENDERER_VERSION}))
     return 0

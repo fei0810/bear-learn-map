@@ -3,7 +3,7 @@
 
 Installs `skills/bear-learn-map` (pure copy, no symlinks) to:
   - ~/.agents/skills/bear-learn-map   (DSH / Antigravity / universal)
-  - ~/.claude/skills/bear-learn-map   (Claude Code)
+  - ~/.claude/skills/bear-learn-map   (Claude Code, respects $CLAUDE_CONFIG_DIR)
   - ~/.codex/skills/bear-learn-map    (Codex, respects $CODEX_HOME)
 Or into a project-scoped workspace via `--workspace <path>`.
 """
@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Dict
@@ -66,7 +67,9 @@ def resolve_target_roots(
     agents_home = Path(agents_home_env).expanduser() if agents_home_env else Path.home() / ".agents"
     roots = [agents_home / "skills"]
     if include_claude:
-        roots.append(Path.home() / ".claude" / "skills")
+        claude_home_env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+        claude_home = Path(claude_home_env).expanduser() if claude_home_env else Path.home() / ".claude"
+        roots.append(claude_home / "skills")
     if include_codex:
         codex_home_env = os.environ.get("CODEX_HOME", "").strip()
         codex_home = Path(codex_home_env).expanduser() if codex_home_env else Path.home() / ".codex"
@@ -103,6 +106,20 @@ def verify_bundle(repo_dir: Path) -> Path:
             raise FileNotFoundError(f"Missing manifest pair for {fn}: {root_m} / {cc_m}")
         if json.loads(root_m.read_text("utf-8")) != json.loads(cc_m.read_text("utf-8")):
             raise ValueError(f"Manifest drift between {root_m} and {cc_m}")
+
+    plugin_ver = str(json.loads((repo_dir / "plugin.json").read_text("utf-8")).get("version", "")).strip()
+    skill_text = (skill_dir / "SKILL.md").read_text("utf-8")
+    fm_m = re.match(r"^---\r?\n(.*?)\r?\n---", skill_text, re.S)
+    ver_m = re.search(r'^\s*version:\s*["\']?([^"\'\r\n]+)["\']?\s*$', fm_m.group(1) if fm_m else "", re.M)
+    skill_ver = ver_m.group(1).strip() if ver_m else ""
+    ren_text = (skill_dir / "scripts" / "render_subgraph.py").read_text("utf-8")
+    ren_m = re.search(r'^RENDERER_VERSION\s*=\s*["\']([^"\']+)["\']', ren_text, re.M)
+    ren_ver = ren_m.group(1).strip() if ren_m else ""
+    if not (plugin_ver and plugin_ver == skill_ver == ren_ver):
+        raise ValueError(
+            f"Version drift across bundle: plugin.json={plugin_ver!r}, "
+            f"SKILL.md={skill_ver!r}, render_subgraph.py={ren_ver!r}"
+        )
     return skill_dir
 
 

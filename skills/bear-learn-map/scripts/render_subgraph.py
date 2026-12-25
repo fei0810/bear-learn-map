@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map`.
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.0.
 Outputs:
   - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
-  - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards)
-  - <slug>-overview.html  (same page as -traverse.html but opens on the full map; round >= 2)
+  - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
+  - <slug>-r<round>.svg   (immutable per-round vector snapshot)
+  - <slug>-r<round>.html  (immutable per-round HTML snapshot)
+  - <slug>-overview.svg   (pure-vector full-map archive in round >= 2)
+  - <slug>-overview.html  (optional; emitted only when --emit-overview is passed)
   - graph.json            (idempotent accumulated state in out-of-tree user-data dir)
+  - --report              (single-call validate + merge + render + JSON report with ASCII outline)
   - --outline             (pure-ASCII indented tree safe for CJK terminals)
   - --mermaid             (quoted, HTML-free Mermaid flowchart TD fallback)
 """
@@ -14,6 +18,8 @@ Outputs:
 from __future__ import annotations
 
 import argparse
+import base64
+import difflib
 import hashlib
 import html as html_lib
 import json
@@ -26,7 +32,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.2.1"
+RENDERER_VERSION = "1.3.0"
+ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
 MIN_NEXT_HOPS = 2
@@ -34,6 +41,8 @@ MAX_LANES = 5
 MAX_DEPTH_FOCUS = 4
 MAX_DEPTH_OVERVIEW = 7
 MAX_DEPTH_COMPACT = 2
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
+INLINE_IMAGE_MAX_BYTES = 512 * 1024
 
 LEFT_RELATIONS = {"prerequisite", "generalizes", "part_of", "supports"}
 RIGHT_RELATIONS = {"specializes", "applies_to", "confounds", "causes"}
@@ -43,6 +52,9 @@ VALID_MODES = {"concept", "figure"}
 VALID_SOURCES = {"figure", "model"}
 VALID_AXES = {"bfs", "dfs"}
 VALID_CLOSURE_KINDS = {"anchor", "cross_branch", "prior_knowledge"}
+
+UPPER_WIDE = set("MWQGO")
+UPPER_STD = set("ABCDEFHJKLNPRSTUVXYZ")
 
 
 def default_user_data_dir() -> Path:
@@ -121,23 +133,79 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+def _atomic_write_bytes(path: Path, content: bytes) -> None:
+    """Atomically write binary bytes via a sibling temporary file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content)
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def validate_raster_image(img_path: Path) -> Tuple[bytes, str, str]:
+    """Verify local raster image by magic bytes (PNG/JPEG/WebP/GIF, <= 2 MB; reject SVG/HTML/scripts)."""
+    if not img_path.exists() or not img_path.is_file():
+        raise ValueError(f"Image file not found or not a regular file: {img_path}")
+    size = img_path.stat().st_size
+    if size <= 0:
+        raise ValueError(f"Image file is empty: {img_path}")
+    if size > MAX_IMAGE_BYTES:
+        raise ValueError(f"Image file exceeds 2 MB limit ({size} bytes): {img_path}")
+    raw = img_path.read_bytes()
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return raw, "png", "image/png"
+    if raw[:3] == b"\xff\xd8\xff":
+        return raw, "jpg", "image/jpeg"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return raw, "gif", "image/gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return raw, "webp", "image/webp"
+    raise ValueError(
+        f"Unsupported or unsafe image format in '{img_path.name}'; "
+        "expected PNG, JPEG, WebP, or GIF magic bytes (SVG/HTML/script files are rejected)."
+    )
+
+
 def _char_em(ch: str) -> float:
     if ch == "\n":
         return 0.0
     eaw = unicodedata.east_asian_width(ch)
     if eaw in ("W", "F"):
-        return 1.0
+        return 1.02
     if eaw == "A":
         return 0.85
     if ch in "iljItfr.,:;!|'\"()[]{}` ":
         return 0.36
-    if ch in "MWmw@#%&QGO":
+    if ch in UPPER_WIDE:
+        return 0.83
+    if ch in "mw@#%&":
         return 0.78
+    if ch in UPPER_STD:
+        return 0.72
     return 0.58
 
 
 def measure_text_px(text: str, font_px: float, bold: bool = False) -> float:
-    return sum(_char_em(ch) for ch in text) * font_px * (1.12 if bold else 1.07)
+    """Upper-bound pixel width: CJK uses fixed 1.02em square without bold inflation."""
+    latin_scale = 1.12 if bold else 1.07
+    total = 0.0
+    for ch in text:
+        if ch == "\n":
+            continue
+        eaw = unicodedata.east_asian_width(ch)
+        if eaw in ("W", "F"):
+            total += 1.02
+        else:
+            total += _char_em(ch) * latin_scale
+    return total * font_px
 
 
 def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold: bool = False) -> List[str]:
@@ -178,7 +246,6 @@ def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold
             cur = candidate
             i += 1
         else:
-            # Avoid stranding closing punctuation alone at start of next line
             if ch in closing_punct and cur:
                 cur += ch
                 i += 1
@@ -200,16 +267,13 @@ def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold
                 break
     if cur.strip() and len(lines) < max_lines:
         lines.append(cur.rstrip())
-    # Never leave an opening bracket/quote dangling at the end of a line.
     for k in range(len(lines) - 1):
         if lines[k] and lines[k][-1] in "（([【“‘《" and measure_text_px(lines[k][-1] + lines[k + 1], font_px, bold) <= max_px:
             lines[k + 1] = lines[k][-1] + lines[k + 1]
             lines[k] = lines[k][:-1].rstrip()
-    # A lone closing bracket/punctuation hangs on the previous line instead of standing alone.
     if i >= len(raw) and len(lines) > 1 and len(lines[-1].strip()) == 1 and lines[-1].strip() in closing_punct:
         lines[-2] = lines[-2] + lines[-1].strip()
         lines.pop()
-    # Avoid a one-character last line (e.g. "热" / "点"): pull one char down from the line above.
     if i >= len(raw) and len(lines) > 1 and len(lines[-1].strip()) == 1 and len(lines[-2]) > 2:
         prev = lines[-2]
         if not prev[-1].isascii():
@@ -228,12 +292,6 @@ def short_text(text: str, max_px: float, font_px: float, bold: bool = False) -> 
     return wrapped[0] if wrapped else ""
 
 
-def is_delta_payload(data: Any) -> bool:
-    if not isinstance(data, dict):
-        return False
-    return "delta_id" in data or ("add_nodes" in data and "nodes" not in data and "root_id" not in data)
-
-
 def _is_nonempty_str(val: Any) -> bool:
     return isinstance(val, str) and bool(val.strip())
 
@@ -242,9 +300,582 @@ def _is_pos_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 1
 
 
+def is_compact_delta(data: Any) -> bool:
+    return (
+        isinstance(data, dict)
+        and "focus" in data
+        and "add_nodes" not in data
+        and "root" not in data
+        and "nodes" not in data
+    )
+
+
+def is_compact_graph(data: Any) -> bool:
+    return (
+        isinstance(data, dict)
+        and not is_compact_delta(data)
+        and (data.get("format") == "compact-1" or ("root" in data and "nodes" not in data))
+    )
+
+
+def is_delta_payload(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    if is_compact_delta(data):
+        return True
+    return "delta_id" in data or ("add_nodes" in data and "nodes" not in data and "root_id" not in data)
+
+
+def _unknown_id_msg(ctx: str, bad_id: Any, valid_ids: Sequence[str]) -> str:
+    bad_s = str(bad_id)
+    vlist = list(valid_ids)
+    matches = difflib.get_close_matches(bad_s, vlist, n=3, cutoff=0.5)
+    hint = f" Did you mean: {matches}?" if matches else ""
+    return f"{ctx} '{bad_s}' not found in nodes[].{hint} Valid IDs: {vlist}"
+
+
 def _delta_digest(delta: Dict[str, Any]) -> str:
-    canonical = json.dumps(delta, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    skip = {"add_lanes", "_auto_base_round"}
+    if delta.get("_auto_base_round"):
+        skip.add("base_round")
+    clean = {k: v for k, v in delta.items() if k not in skip}
+    canonical = json.dumps(clean, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _shorten_widget_title(t_clean: str) -> str:
+    """Truncate a 13-20 CJK / 6-8 word title cleanly at punctuation or token boundaries."""
+    cjk_cnt = sum(1 for ch in t_clean if "\u4e00" <= ch <= "\u9fff")
+    if cjk_cnt == 0:
+        words = t_clean.split()
+        kept = words[:5]
+        while len(kept) > 1 and (sum(_char_em(c) for c in " ".join(kept)) > 20.5 or len(" ".join(kept)) > 34):
+            kept.pop()
+        base = " ".join(kept).rstrip(",;:.-—–")
+        return base + "…" if len(kept) < len(words) else base
+
+    for sep in ("：", ":", "—", "–", " - ", "，", ",", "；", "（", "("):
+        pos = t_clean.find(sep)
+        if pos > 0:
+            cand = t_clean[:pos].strip()
+            c_cjk = sum(1 for ch in cand if "\u4e00" <= ch <= "\u9fff")
+            c_em = sum(_char_em(ch) for ch in cand)
+            if 4 <= c_cjk <= 12 and c_em <= 22.0 and len(cand) <= 36:
+                return cand
+
+    out = ""
+    cur_cjk = 0
+    i = 0
+    while i < len(t_clean):
+        ch = t_clean[i]
+        if ch.isascii() and (ch.isalnum() or ch in "_-./+%"):
+            j = i
+            while j < len(t_clean) and t_clean[j].isascii() and (t_clean[j].isalnum() or t_clean[j] in "_-./+%"):
+                j += 1
+            tok = t_clean[i:j]
+            cand = out + tok
+            if sum(_char_em(c) for c in cand) + 1.0 <= 21.5 and len(cand) + 1 <= 35:
+                out = cand
+                i = j
+                continue
+            break
+        add_cjk = 1 if "\u4e00" <= ch <= "\u9fff" else 0
+        cand = out + ch
+        if cur_cjk + add_cjk <= 11 and sum(_char_em(c) for c in cand) + 1.0 <= 21.5 and len(cand) + 1 <= 35:
+            out = cand
+            cur_cjk += add_cjk
+            i += 1
+        else:
+            break
+    return out.rstrip(" ，,：:；;、-—–（(") + "…"
+
+
+def _normalize_edge_obj(edge: Any, ctx: str, warns: List[str]) -> Any:
+    if not isinstance(edge, dict):
+        return edge
+    has_from, has_src = "from" in edge, "source" in edge
+    has_to, has_dst = "to" in edge, "target" in edge
+    if has_from and has_src and edge["from"] != edge["source"]:
+        raise ValueError(f"{ctx} has conflicting 'from' ({edge['from']!r}) and 'source' ({edge['source']!r}).")
+    if has_to and has_dst and edge["to"] != edge["target"]:
+        raise ValueError(f"{ctx} has conflicting 'to' ({edge['to']!r}) and 'target' ({edge['target']!r}).")
+    out = dict(edge)
+    if has_from and not has_src:
+        out["source"] = out.pop("from")
+        warns.append(f"{ctx} normalized 'from' alias to 'source'.")
+    elif has_from:
+        out.pop("from", None)
+    if has_to and not has_dst:
+        out["target"] = out.pop("to")
+        warns.append(f"{ctx} normalized 'to' alias to 'target'.")
+    elif has_to:
+        out.pop("to", None)
+    if "rel" in out and "relation" not in out:
+        out["relation"] = out.pop("rel")
+    if "type" in out and "relation_type" not in out:
+        out["relation_type"] = out.pop("type")
+    if "dir" in out:
+        dval = out.pop("dir")
+        if dval in ("<->", "--"):
+            out["directed"] = False
+        elif dval == "<-":
+            out["source"], out["target"] = out.get("target"), out.get("source")
+            out.setdefault("directed", True)
+        elif dval == "->":
+            out.setdefault("directed", True)
+        else:
+            raise ValueError(f"{ctx} invalid dir {dval!r}; must be '->', '<-', '<->', or '--'.")
+    return out
+
+
+def _extract_compact_node(raw_n: Any, ctx: str, default_id: Optional[str] = None) -> Dict[str, Any]:
+    if not isinstance(raw_n, dict):
+        raise ValueError(f"{ctx} must be a JSON object.")
+    nid = raw_n.get("id", default_id)
+    if not _is_nonempty_str(nid):
+        raise ValueError(f"{ctx} missing non-empty string id.")
+    node: Dict[str, Any] = {"id": nid.strip()}
+    if "label" in raw_n:
+        node["label"] = raw_n["label"]
+    if "summary" in raw_n:
+        node["summary"] = raw_n["summary"]
+    en = raw_n.get("english") if "english" in raw_n else raw_n.get("en")
+    if en is not None:
+        node["english"] = en
+    if "detail" in raw_n and raw_n["detail"] is not None:
+        node["detail"] = raw_n["detail"]
+    if "analogy" in raw_n and raw_n["analogy"] is not None:
+        node["analogy"] = raw_n["analogy"]
+    lim = raw_n.get("analogy_limit") if "analogy_limit" in raw_n else raw_n.get("limit")
+    if lim is not None:
+        node["analogy_limit"] = lim
+    if "source" in raw_n:
+        node["source"] = raw_n["source"]
+    else:
+        node["source"] = "figure" if _is_nonempty_str(raw_n.get("source_ref")) else "model"
+    if "source_ref" in raw_n and raw_n["source_ref"] is not None:
+        node["source_ref"] = raw_n["source_ref"]
+    uv = raw_n.get("unverified_claims") if "unverified_claims" in raw_n else raw_n.get("unverified")
+    if uv is not None:
+        node["unverified_claims"] = uv
+    if "side" in raw_n and raw_n["side"] is not None:
+        node["side"] = raw_n["side"]
+    if "parent_id" in raw_n and raw_n["parent_id"] is not None:
+        node["parent_id"] = raw_n["parent_id"]
+    return node
+
+
+def _build_compact_edge(
+    anchor_or_prev: str,
+    item_id: str,
+    spec: Dict[str, Any],
+    ctx: str,
+    is_rel_to_anchor: bool,
+) -> Dict[str, Any]:
+    rel = spec.get("relation") if "relation" in spec else spec.get("rel", "")
+    default_type = "other" if is_rel_to_anchor else "causes"
+    rtype = spec.get("relation_type") if "relation_type" in spec else spec.get("type", default_type)
+    dval = spec.get("dir")
+    if dval is None:
+        if is_rel_to_anchor:
+            if rtype == "contrasts":
+                dval = "<->"
+            elif rtype in LEFT_RELATIONS:
+                dval = "<-"
+            else:
+                dval = "->"
+        else:
+            dval = "<->" if spec.get("directed") is False else "->"
+
+    if is_rel_to_anchor:
+        # For rel[]: "<-" means item -> root/focus; "->" means root/focus -> item
+        if dval == "<-":
+            src, dst, directed = item_id, anchor_or_prev, True
+        elif dval == "->":
+            src, dst, directed = anchor_or_prev, item_id, True
+        elif dval in ("<->", "--"):
+            src, dst, directed = anchor_or_prev, item_id, False
+        else:
+            raise ValueError(f"{ctx} invalid dir {dval!r}; must be '->', '<-', '<->', or '--'.")
+    else:
+        # For lane steps: "->" means prev -> step; "<-" means step -> prev
+        if dval == "->":
+            src, dst, directed = anchor_or_prev, item_id, True
+        elif dval == "<-":
+            src, dst, directed = item_id, anchor_or_prev, True
+        elif dval in ("<->", "--"):
+            src, dst, directed = anchor_or_prev, item_id, False
+        else:
+            raise ValueError(f"{ctx} invalid dir {dval!r}; must be '->', '<-', '<->', or '--'.")
+
+    edge: Dict[str, Any] = {
+        "source": src,
+        "target": dst,
+        "relation": "" if rel is None else rel,
+        "relation_type": rtype,
+        "directed": directed,
+    }
+    return edge
+
+
+def _normalize_loops(raw_loops: Any, field_name: str) -> List[Dict[str, Any]]:
+    if not isinstance(raw_loops, list):
+        raise ValueError(f"{field_name} must be a list.")
+    out: List[Dict[str, Any]] = []
+    for ci, item in enumerate(raw_loops):
+        if isinstance(item, dict):
+            out.append(dict(item))
+        elif isinstance(item, (list, tuple)) and len(item) in (3, 4):
+            ce: Dict[str, Any] = {"from": item[0], "to": item[1], "kind": item[2]}
+            if len(item) == 4 and item[3] is not None:
+                ce["label"] = item[3]
+            out.append(ce)
+        else:
+            raise ValueError(f"{field_name}[{ci}] must be an object or [from, to, kind, label] list.")
+    return out
+
+
+def _normalize_next_hops(raw_next: Any, set_default_rec: bool = False) -> List[Dict[str, Any]]:
+    if not isinstance(raw_next, list):
+        raise ValueError("next_hops must be a list.")
+    out: List[Dict[str, Any]] = []
+    for hi, item in enumerate(raw_next):
+        if isinstance(item, dict):
+            hop: Dict[str, Any] = {}
+            nid = item.get("node_id") if "node_id" in item else item.get("id")
+            if nid is not None:
+                hop["node_id"] = nid
+            if "title" in item:
+                hop["title"] = item["title"]
+            q = item.get("question") if "question" in item else item.get("q")
+            if q is not None:
+                hop["question"] = q
+            rec = item.get("recommended") if "recommended" in item else item.get("rec")
+            if rec is not None:
+                hop["recommended"] = rec
+            out.append(hop)
+        elif isinstance(item, (list, tuple)) and len(item) in (3, 4):
+            hop = {"node_id": item[0], "title": item[1], "question": item[2]}
+            if len(item) == 4:
+                hop["recommended"] = bool(item[3])
+            out.append(hop)
+        else:
+            raise ValueError(f"next_hops[{hi}] must be an object or [node_id, title, question] list.")
+    if set_default_rec and out and not any(h.get("recommended") for h in out):
+        out[0]["recommended"] = True
+    return out
+
+
+def normalize_payload(
+    raw: Any,
+    prev_graph: Optional[Dict[str, Any]] = None,
+    warnings_out: Optional[List[str]] = None,
+) -> Any:
+    """Normalize compact-1 or v1.1/v1.2 graph/delta payloads into canonical v1.2 structure."""
+    if not isinstance(raw, dict):
+        return raw
+    warns = warnings_out if warnings_out is not None else []
+
+    if is_compact_graph(raw):
+        root_raw = raw.get("root")
+        if not isinstance(root_raw, dict):
+            raise ValueError("compact-1 payload requires 'root' object.")
+        raw_slug = raw.get("slug")
+        default_root_id = f"{safe_slug(raw_slug)}_root" if _is_nonempty_str(raw_slug) else "idx"
+        root_node = _extract_compact_node(root_raw, "root", default_id=default_root_id)
+        root_id = root_node["id"]
+        slug_str = raw_slug.strip() if _is_nonempty_str(raw_slug) else safe_slug(root_node.get("label") or root_id)
+        graph_id = raw["graph_id"].strip() if _is_nonempty_str(raw.get("graph_id")) else safe_slug(slug_str)
+        mode = raw.get("mode", "concept")
+        lang = raw.get("language") or raw.get("lang") or "zh"
+
+        nodes: List[Dict[str, Any]] = [root_node]
+        node_map: Dict[str, Dict[str, Any]] = {root_id: root_node}
+        edges: List[Dict[str, Any]] = []
+        edge_keys: set = set()
+
+        def add_edge_unique(e: Dict[str, Any]) -> None:
+            key = (e.get("source"), e.get("target"), e.get("relation", ""), e.get("relation_type", "other"), e.get("directed", True))
+            if key not in edge_keys:
+                edges.append(e)
+                edge_keys.add(key)
+
+        bfs_ids: List[str] = []
+        rel_list = raw.get("rel", [])
+        if not isinstance(rel_list, list):
+            raise ValueError("rel must be a list.")
+        for ri, ritem in enumerate(rel_list):
+            n = _extract_compact_node(ritem, f"rel[{ri}]")
+            nid = n["id"]
+            if nid in node_map:
+                raise ValueError(f"Duplicate node id: {nid}")
+            nodes.append(n)
+            node_map[nid] = n
+            bfs_ids.append(nid)
+            add_edge_unique(_build_compact_edge(root_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True))
+
+        lanes_raw = raw.get("lanes", [])
+        if not isinstance(lanes_raw, list):
+            raise ValueError("lanes must be a list.")
+        # First pass: register all newly declared lane step nodes so cross-lane 'use' works in any order.
+        for li, ln in enumerate(lanes_raw):
+            if not isinstance(ln, dict):
+                raise ValueError(f"lanes[{li}] must be a JSON object.")
+            steps = ln.get("steps", [])
+            if not isinstance(steps, list):
+                raise ValueError(f"lanes[{li}].steps must be a list.")
+            for si, step in enumerate(steps):
+                if not isinstance(step, dict):
+                    raise ValueError(f"lanes[{li}].steps[{si}] must be a JSON object.")
+                if "use" in step:
+                    continue
+                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]")
+                nid = n["id"]
+                if nid in node_map:
+                    raise ValueError(f"Duplicate node id: {nid} (use {{\"use\": {nid!r}}} to share a node across lanes).")
+                nodes.append(n)
+                node_map[nid] = n
+
+        # Second pass: wire lane node_ids and edges, verifying every anchor / use / via reference.
+        view_lanes: List[Dict[str, Any]] = []
+        for li, ln in enumerate(lanes_raw):
+            ln_anchor = ln.get("anchor") if "anchor" in ln else ln.get("anchor_id", root_id)
+            if not _is_nonempty_str(ln_anchor):
+                ln_anchor = root_id
+            else:
+                ln_anchor = ln_anchor.strip()
+            if ln_anchor not in node_map:
+                raise ValueError(_unknown_id_msg(f"lanes[{li}].anchor", ln_anchor, list(node_map.keys())))
+            is_flat = bool(ln.get("flat", False))
+            prev_id = ln_anchor
+            ln_nids: List[str] = []
+            for si, step in enumerate(ln.get("steps", [])):
+                if "use" in step:
+                    uid = step["use"]
+                    if not _is_nonempty_str(uid):
+                        raise ValueError(f"lanes[{li}].steps[{si}].use must be a non-empty string.")
+                    nid = uid.strip()
+                    if nid not in node_map:
+                        raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].use", nid, list(node_map.keys())))
+                else:
+                    nid = step["id"].strip()
+                via_id = step.get("via", "").strip() if _is_nonempty_str(step.get("via")) else prev_id
+                if via_id not in node_map:
+                    raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].via", via_id, list(node_map.keys())))
+                has_edge_spec = (
+                    "use" not in step
+                    or any(k in step for k in ("rel", "relation", "type", "relation_type", "dir", "via"))
+                    or not any(
+                        (e["source"] == via_id and e["target"] == nid) or (e["source"] == nid and e["target"] == via_id)
+                        for e in edges
+                    )
+                )
+                if has_edge_spec:
+                    add_edge_unique(_build_compact_edge(via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False))
+                ln_nids.append(nid)
+                if not is_flat:
+                    prev_id = nid
+            l_obj: Dict[str, Any] = {
+                "id": ln.get("id") or f"lane_{li + 1}",
+                "title": ln.get("title", ""),
+                "anchor_id": ln_anchor,
+                "node_ids": ln_nids,
+            }
+            if is_flat:
+                l_obj["flat"] = True
+            view_lanes.append(l_obj)
+
+        extra_edges = raw.get("extra_edges", [])
+        if not isinstance(extra_edges, list):
+            raise ValueError("extra_edges must be a list.")
+        for ei, ee in enumerate(extra_edges):
+            ne = _normalize_edge_obj(ee, f"extra_edges[{ei}]", warns)
+            if isinstance(ne, dict):
+                ne.setdefault("relation", "")
+                ne.setdefault("relation_type", "other")
+                ne.setdefault("directed", True)
+                add_edge_unique(ne)
+
+        raw_loops = raw.get("loops") if "loops" in raw else raw.get("closure_edges", [])
+        closures = _normalize_loops(raw_loops, "loops" if "loops" in raw else "closure_edges")
+
+        out_graph: Dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "graph_id": graph_id,
+            "slug": slug_str,
+            "round": raw.get("round", 1),
+            "mode": mode,
+            "language": lang,
+            "root_id": root_id,
+            "focus_id": raw.get("focus_id", root_id),
+            "applied_deltas": list(raw.get("applied_deltas", [])),
+            "nodes": nodes,
+            "edges": edges,
+            "view": {"bfs_ids": bfs_ids, "lanes": view_lanes},
+            "closure_edges": closures,
+        }
+        if "question" in raw and raw["question"] is not None:
+            out_graph["question"] = raw["question"]
+        if "terminal" in raw:
+            out_graph["terminal"] = raw["terminal"]
+        raw_next = raw.get("next") if "next" in raw else raw.get("next_hops")
+        if raw_next is not None:
+            out_graph["next_hops"] = _normalize_next_hops(raw_next, set_default_rec=True)
+        return out_graph
+
+    if is_compact_delta(raw):
+        focus_raw = raw.get("focus")
+        if not _is_nonempty_str(focus_raw):
+            raise ValueError("compact delta requires non-empty string 'focus'.")
+        focus_id = focus_raw.strip()
+        canonical_raw = json.dumps(raw, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        delta_id = (
+            raw["delta_id"].strip()
+            if _is_nonempty_str(raw.get("delta_id"))
+            else ("auto-" + hashlib.sha256(canonical_raw.encode("utf-8")).hexdigest()[:12])
+        )
+
+        prev_node_ids = [n["id"] for n in prev_graph.get("nodes", [])] if isinstance(prev_graph, dict) else []
+        prev_set = set(prev_node_ids)
+        if prev_graph is not None and focus_id not in prev_set:
+            raise ValueError(_unknown_id_msg("focus", focus_id, prev_node_ids))
+
+        add_nodes: List[Dict[str, Any]] = []
+        new_map: Dict[str, Dict[str, Any]] = {}
+        add_edges: List[Dict[str, Any]] = []
+        edge_keys = set()
+
+        def add_de_unique(e: Dict[str, Any]) -> None:
+            key = (e.get("source"), e.get("target"), e.get("relation", ""), e.get("relation_type", "other"), e.get("directed", True))
+            if key not in edge_keys:
+                add_edges.append(e)
+                edge_keys.add(key)
+
+        rel_list = raw.get("rel", [])
+        if not isinstance(rel_list, list):
+            raise ValueError("rel must be a list.")
+        for ri, ritem in enumerate(rel_list):
+            n = _extract_compact_node(ritem, f"rel[{ri}]")
+            nid = n["id"]
+            if nid in new_map:
+                raise ValueError(f"Duplicate id in add_nodes: {nid}")
+            n["axis"] = "bfs"
+            n.setdefault("parent_id", focus_id)
+            add_nodes.append(n)
+            new_map[nid] = n
+            add_de_unique(_build_compact_edge(focus_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True))
+
+        lanes_raw = raw.get("lanes", [])
+        if not isinstance(lanes_raw, list):
+            raise ValueError("lanes must be a list.")
+        for li, ln in enumerate(lanes_raw):
+            if not isinstance(ln, dict):
+                raise ValueError(f"lanes[{li}] must be a JSON object.")
+            ltitle = ln.get("title") or "深入路径"
+            steps = ln.get("steps", [])
+            if not isinstance(steps, list):
+                raise ValueError(f"lanes[{li}].steps must be a list.")
+            for si, step in enumerate(steps):
+                if not isinstance(step, dict):
+                    raise ValueError(f"lanes[{li}].steps[{si}] must be a JSON object.")
+                if "use" in step:
+                    continue
+                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]")
+                nid = n["id"]
+                if nid in new_map:
+                    raise ValueError(f"Duplicate id in add_nodes: {nid}")
+                n["axis"] = "dfs"
+                n["lane_title"] = ltitle
+                add_nodes.append(n)
+                new_map[nid] = n
+
+        valid_all = list(dict.fromkeys(prev_node_ids + ([focus_id] if prev_graph is None else []) + list(new_map.keys())))
+        valid_set = set(valid_all)
+        add_lanes: List[Dict[str, Any]] = []
+        for li, ln in enumerate(lanes_raw):
+            ltitle = ln.get("title") or "深入路径"
+            ln_anchor = ln.get("anchor") if "anchor" in ln else ln.get("anchor_id", focus_id)
+            ln_anchor = ln_anchor.strip() if _is_nonempty_str(ln_anchor) else focus_id
+            if prev_graph is not None and ln_anchor not in valid_set:
+                raise ValueError(_unknown_id_msg(f"lanes[{li}].anchor", ln_anchor, valid_all))
+            is_flat = bool(ln.get("flat", False))
+            prev_id = ln_anchor
+            ln_nids = []
+            for si, step in enumerate(ln.get("steps", [])):
+                if "use" in step:
+                    uid = step["use"]
+                    if not _is_nonempty_str(uid):
+                        raise ValueError(f"lanes[{li}].steps[{si}].use must be a non-empty string.")
+                    nid = uid.strip()
+                    if prev_graph is not None and nid not in valid_set:
+                        raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].use", nid, valid_all))
+                else:
+                    nid = step["id"].strip()
+                    new_map[nid].setdefault("parent_id", prev_id)
+                via_id = step.get("via", "").strip() if _is_nonempty_str(step.get("via")) else prev_id
+                if prev_graph is not None and via_id not in valid_set:
+                    raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].via", via_id, valid_all))
+                add_de_unique(_build_compact_edge(via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False))
+                ln_nids.append(nid)
+                if not is_flat:
+                    prev_id = nid
+            l_rec: Dict[str, Any] = {"title": ltitle, "anchor_id": ln_anchor, "node_ids": ln_nids}
+            if is_flat:
+                l_rec["flat"] = True
+            add_lanes.append(l_rec)
+
+        extra_edges = raw.get("extra_edges", [])
+        if not isinstance(extra_edges, list):
+            raise ValueError("extra_edges must be a list.")
+        for ei, ee in enumerate(extra_edges):
+            ne = _normalize_edge_obj(ee, f"extra_edges[{ei}]", warns)
+            if isinstance(ne, dict):
+                ne.setdefault("relation", "")
+                ne.setdefault("relation_type", "other")
+                ne.setdefault("directed", True)
+                add_de_unique(ne)
+
+        raw_loops = raw.get("loops") if "loops" in raw else raw.get("add_closure_edges", [])
+        closures = _normalize_loops(raw_loops, "loops" if "loops" in raw else "add_closure_edges")
+
+        out_delta: Dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "delta_id": delta_id,
+            "focus_id": focus_id,
+            "add_nodes": add_nodes,
+            "add_edges": add_edges,
+            "add_closure_edges": closures,
+        }
+        if add_lanes:
+            out_delta["add_lanes"] = add_lanes
+        if _is_nonempty_str(raw.get("graph_id")):
+            out_delta["graph_id"] = raw["graph_id"].strip()
+        elif isinstance(prev_graph, dict) and _is_nonempty_str(prev_graph.get("graph_id")):
+            out_delta["graph_id"] = prev_graph["graph_id"].strip()
+        if _is_nonempty_str(raw.get("slug")):
+            out_delta["slug"] = raw["slug"].strip()
+        if "base_round" in raw:
+            out_delta["base_round"] = raw["base_round"]
+        elif isinstance(prev_graph, dict):
+            out_delta["base_round"] = int(prev_graph.get("round", 1))
+            out_delta["_auto_base_round"] = True
+        if "mode" in raw:
+            out_delta["mode"] = raw["mode"]
+        if "terminal" in raw:
+            out_delta["terminal"] = raw["terminal"]
+        raw_next = raw.get("next") if "next" in raw else raw.get("next_hops")
+        if raw_next is not None:
+            out_delta["next_hops"] = _normalize_next_hops(raw_next, set_default_rec=True)
+        return out_delta
+
+    # Standard v1.1 / v1.2 payload: normalize unambiguous from/to edge aliases in-place on a copy.
+    out_std = json.loads(json.dumps(raw, ensure_ascii=False))
+    for ef in ("edges", "add_edges", "extra_edges"):
+        if isinstance(out_std.get(ef), list):
+            out_std[ef] = [_normalize_edge_obj(e, f"{ef}[{idx}]", warns) for idx, e in enumerate(out_std[ef])]
+    if isinstance(out_std.get("extra_edges"), list) and isinstance(out_std.get("edges"), list):
+        out_std["edges"].extend(out_std.pop("extra_edges"))
+    return out_std
 
 
 def _lint_node_common(
@@ -267,6 +898,10 @@ def _lint_node_common(
     summary = node.get("summary")
     if not _is_nonempty_str(label) or not _is_nonempty_str(summary):
         errors.append(f"{ctx_name} ({nid_str or '?'}) requires non-empty string label and summary.")
+    if "detail" in node and node["detail"] is not None and not isinstance(node["detail"], str):
+        errors.append(f"{ctx_name} ({nid_str or '?'}) detail must be a string.")
+    if "source_ref" in node and node["source_ref"] is not None and not isinstance(node["source_ref"], str):
+        errors.append(f"{ctx_name} ({nid_str or '?'}) source_ref must be a string.")
     if "source" in node:
         if node["source"] not in VALID_SOURCES:
             errors.append(f"{ctx_name} ({nid_str or '?'}) invalid source '{node['source']}'; must be 'figure' or 'model'.")
@@ -296,22 +931,27 @@ def _lint_edge_list(
     if not isinstance(edges, list):
         errors.append(f"{field_name} must be a list.")
         return
+    valid_ids = list(node_map.keys()) if node_map is not None else []
     for idx, edge in enumerate(edges):
         if not isinstance(edge, dict):
             errors.append(f"{field_name}[{idx}] must be a JSON object.")
             continue
-        if ("from" in edge or "to" in edge) and ("source" not in edge or "target" not in edge):
-            errors.append(f"{field_name}[{idx}] uses 'from'/'to'; use 'source'/'target' instead.")
+        try:
+            norm_e = _normalize_edge_obj(edge, f"{field_name}[{idx}]", warnings)
+            edge.clear()
+            edge.update(norm_e)
+        except ValueError as exc:
+            errors.append(str(exc))
             continue
         src, dst = edge.get("source"), edge.get("target")
         if not _is_nonempty_str(src):
             errors.append(f"{field_name}[{idx}] missing non-empty string 'source'.")
         elif node_map is not None and src not in node_map:
-            errors.append(f"{field_name}[{idx}] source '{src}' not found in nodes[].")
+            errors.append(_unknown_id_msg(f"{field_name}[{idx}] source", src, valid_ids))
         if not _is_nonempty_str(dst):
             errors.append(f"{field_name}[{idx}] missing non-empty string 'target'.")
         elif node_map is not None and dst not in node_map:
-            errors.append(f"{field_name}[{idx}] target '{dst}' not found in nodes[].")
+            errors.append(_unknown_id_msg(f"{field_name}[{idx}] target", dst, valid_ids))
         if "relation_type" in edge and edge["relation_type"] not in VALID_RELATION_TYPES:
             errors.append(
                 f"{field_name}[{idx}] invalid relation_type '{edge['relation_type']}'; "
@@ -337,6 +977,7 @@ def _lint_closure_list(
     if not isinstance(closures, list):
         errors.append(f"{field_name} must be a list.")
         return
+    valid_ids = list(node_map.keys()) if node_map is not None else []
     for ci, ce in enumerate(closures):
         if not isinstance(ce, dict):
             errors.append(f"{field_name}[{ci}] must be a JSON object.")
@@ -345,11 +986,11 @@ def _lint_closure_list(
         if not _is_nonempty_str(frm):
             errors.append(f"{field_name}[{ci}] missing non-empty string 'from'.")
         elif node_map is not None and frm not in node_map:
-            errors.append(f"{field_name}[{ci}] from '{frm}' not found in nodes[].")
+            errors.append(_unknown_id_msg(f"{field_name}[{ci}] from", frm, valid_ids))
         if not _is_nonempty_str(to):
             errors.append(f"{field_name}[{ci}] missing non-empty string 'to'.")
         elif node_map is not None and to not in node_map:
-            errors.append(f"{field_name}[{ci}] to '{to}' not found in nodes[].")
+            errors.append(_unknown_id_msg(f"{field_name}[{ci}] to", to, valid_ids))
         kind = ce.get("kind")
         if not _is_nonempty_str(kind) or kind not in VALID_CLOSURE_KINDS:
             errors.append(
@@ -391,6 +1032,7 @@ def _lint_next_hops(
         errors.append(
             f"next_hops must have {MIN_NEXT_HOPS}-{MAX_NEXT_HOPS} items unless terminal=true (got {len(next_hops)})."
         )
+    valid_ids = list(node_map.keys()) if node_map is not None else []
     for hi, hop in enumerate(next_hops):
         if not isinstance(hop, dict):
             errors.append(f"next_hops[{hi}] must be a JSON object.")
@@ -399,7 +1041,7 @@ def _lint_next_hops(
         if not _is_nonempty_str(nid):
             errors.append(f"next_hops[{hi}] requires non-empty string node_id.")
         elif node_map is not None and nid not in node_map:
-            errors.append(f"next_hops[{hi}] node_id '{nid}' not found in nodes[].")
+            errors.append(_unknown_id_msg(f"next_hops[{hi}] node_id", nid, valid_ids))
         title = hop.get("title")
         question = hop.get("question")
         if not _is_nonempty_str(title) or "\n" in title or "\r" in title:
@@ -408,15 +1050,20 @@ def _lint_next_hops(
             t_clean = title.strip()
             cjk_cnt = sum(1 for ch in t_clean if "\u4e00" <= ch <= "\u9fff")
             em_len = sum(_char_em(ch) for ch in t_clean)
-            if cjk_cnt > 12:
-                errors.append(f"next_hops[{hi}] title '{t_clean}' has {cjk_cnt} CJK chars (max 12).")
-            elif cjk_cnt == 0 and len(t_clean.split()) > 5:
-                errors.append(f"next_hops[{hi}] English title '{t_clean}' exceeds 5 words.")
-            elif em_len > 22.0 or len(t_clean) > 36:
+            words = t_clean.split()
+            if cjk_cnt > 20 or len(t_clean) > 48 or em_len > 34.0 or (cjk_cnt == 0 and len(words) > 8):
                 errors.append(
-                    f"next_hops[{hi}] title '{t_clean}' exceeds visual width limit ({em_len:.1f}em / {len(t_clean)} chars)."
+                    f"next_hops[{hi}] title '{t_clean}' exceeds hard limit "
+                    f"({cjk_cnt} CJK / {len(t_clean)} chars / {em_len:.1f}em; max 20 CJK / 48 chars / 34em)."
                 )
-            elif em_len > 15.0:
+            elif cjk_cnt > 12 or (cjk_cnt == 0 and len(words) > 5) or em_len > 22.0 or len(t_clean) > 36:
+                short_t = _shorten_widget_title(t_clean)
+                hop["title"] = short_t
+                warnings.append(
+                    f"next_hops[{hi}] title '{t_clean}' exceeds compact widget target (<=12 CJK / <=5 words / <=22em); "
+                    f"shortened to '{short_t}'."
+                )
+            elif em_len > 15.5:
                 warnings.append(
                     f"next_hops[{hi}] title '{t_clean}' is wide ({em_len:.1f}em); consider tightening."
                 )
@@ -430,6 +1077,22 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
 
     if not isinstance(data, dict):
         return ["Payload must be a JSON object."], warnings
+
+    if "schema_version" in data and data["schema_version"] not in ACCEPTED_SCHEMA_VERSIONS:
+        errors.append(
+            f"Unsupported schema_version {data['schema_version']!r}; expected one of {sorted(ACCEPTED_SCHEMA_VERSIONS)}."
+        )
+    if "format" in data and data["format"] not in ACCEPTED_SCHEMA_VERSIONS:
+        errors.append(f"Unsupported format {data['format']!r}; expected 'compact-1'.")
+
+    if is_compact_graph(data) or is_compact_delta(data):
+        try:
+            norm = normalize_payload(data, prev_graph=prev_data, warnings_out=warnings)
+            data.clear()
+            data.update(norm)
+        except ValueError as exc:
+            errors.append(str(exc))
+            return errors, warnings
 
     if "mode" in data and data["mode"] not in VALID_MODES:
         errors.append(f"Invalid mode '{data['mode']}'; must be 'concept' or 'figure'.")
@@ -451,9 +1114,11 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
         require_source = eff_mode == "figure"
 
         add_nodes = data.get("add_nodes")
+        delta_node_ids: List[str] = []
         if not isinstance(add_nodes, list) or not add_nodes:
-            errors.append("add_nodes must be a non-empty list.")
-        else:
+            if not data.get("add_lanes"):
+                errors.append("add_nodes must be a non-empty list.")
+        if isinstance(add_nodes, list):
             if len(add_nodes) > 6:
                 errors.append(f"add_nodes has {len(add_nodes)} nodes; max 6 per round.")
             seen_ids = set()
@@ -463,12 +1128,21 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
                     if nid in seen_ids:
                         errors.append(f"Duplicate id in add_nodes: {nid}")
                     seen_ids.add(nid)
+                    delta_node_ids.append(nid)
+
+        combined_map: Optional[Dict[str, Any]] = None
+        if isinstance(prev_data, dict) and isinstance(prev_data.get("nodes"), list):
+            combined_map = {n["id"]: n for n in prev_data["nodes"] if isinstance(n, dict) and _is_nonempty_str(n.get("id"))}
+            if _is_nonempty_str(data.get("focus_id")) and data["focus_id"].strip() not in combined_map:
+                errors.append(_unknown_id_msg("focus_id", data["focus_id"].strip(), list(combined_map.keys())))
+            for nid in delta_node_ids:
+                combined_map.setdefault(nid, {"id": nid})
 
         if "add_edges" in data:
-            _lint_edge_list(data["add_edges"], "add_edges", None, errors, warnings)
+            _lint_edge_list(data["add_edges"], "add_edges", combined_map, errors, warnings)
         if "add_closure_edges" in data:
-            _lint_closure_list(data["add_closure_edges"], "add_closure_edges", None, errors)
-        _lint_next_hops(data, True, None, errors, warnings)
+            _lint_closure_list(data["add_closure_edges"], "add_closure_edges", combined_map, errors)
+        _lint_next_hops(data, True, combined_map, errors, warnings)
         return errors, warnings
 
     for req in ("root_id", "nodes", "edges", "view"):
@@ -493,19 +1167,20 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
             else:
                 node_map[nid] = node
 
+    valid_ids = list(node_map.keys())
     root_id = data.get("root_id")
     if not _is_nonempty_str(root_id):
         errors.append("root_id must be a non-empty string.")
         root_id = None
     elif root_id not in node_map:
-        errors.append(f"root_id '{root_id}' not found in nodes[].")
+        errors.append(_unknown_id_msg("root_id", root_id, valid_ids))
 
     focus_id = data.get("focus_id", root_id)
     if focus_id is not None:
         if not _is_nonempty_str(focus_id):
             errors.append("focus_id must be a non-empty string.")
         elif focus_id not in node_map:
-            errors.append(f"focus_id '{focus_id}' not found in nodes[].")
+            errors.append(_unknown_id_msg("focus_id", focus_id, valid_ids))
 
     _lint_edge_list(data.get("edges"), "edges", node_map, errors, warnings)
 
@@ -526,7 +1201,7 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
             if not _is_nonempty_str(bid):
                 errors.append(f"view.bfs_ids[{bi}] must be a non-empty string.")
             elif bid not in node_map:
-                errors.append(f"view.bfs_ids references missing node '{bid}'.")
+                errors.append(_unknown_id_msg(f"view.bfs_ids[{bi}]", bid, valid_ids))
             else:
                 visible_ids.add(bid)
         if len(lanes) > 4 and data.get("round", 1) == 1:
@@ -538,14 +1213,14 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
             if "anchor_id" in lane and lane["anchor_id"] is not None:
                 aid = lane["anchor_id"]
                 if not _is_nonempty_str(aid) or aid not in node_map:
-                    errors.append(f"view.lanes[{li}] anchor_id '{aid}' not found in nodes[].")
+                    errors.append(_unknown_id_msg(f"view.lanes[{li}] anchor_id", aid, valid_ids))
             nids = lane.get("node_ids", [])
             if not isinstance(nids, list):
                 errors.append(f"view.lanes[{li}].node_ids must be a list.")
                 continue
             for nid in nids:
                 if not _is_nonempty_str(nid) or nid not in node_map:
-                    errors.append(f"view.lanes[{li}] references missing node '{nid}'.")
+                    errors.append(_unknown_id_msg(f"view.lanes[{li}] node", nid, valid_ids))
                 else:
                     visible_ids.add(nid)
         if data.get("round", 1) == 1 and len(visible_ids) > MAX_VISIBLE_NODES:
@@ -560,20 +1235,20 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
         else:
             for fv_anchor, fv in fvs.items():
                 if fv_anchor not in node_map:
-                    errors.append(f"focus_views anchor '{fv_anchor}' not found in nodes[].")
+                    errors.append(_unknown_id_msg("focus_views anchor", fv_anchor, valid_ids))
                 if not isinstance(fv, dict):
                     errors.append(f"focus_views['{fv_anchor}'] must be a JSON object.")
                     continue
                 for bid in fv.get("bfs_ids", []):
                     if not _is_nonempty_str(bid) or bid not in node_map:
-                        errors.append(f"focus_views['{fv_anchor}'].bfs_ids references missing node '{bid}'.")
+                        errors.append(_unknown_id_msg(f"focus_views['{fv_anchor}'].bfs_ids", bid, valid_ids))
                 for li, ln in enumerate(fv.get("lanes", [])):
                     if not isinstance(ln, dict):
                         errors.append(f"focus_views['{fv_anchor}'].lanes[{li}] must be a JSON object.")
                         continue
                     for nid in ln.get("node_ids", []):
                         if not _is_nonempty_str(nid) or nid not in node_map:
-                            errors.append(f"focus_views['{fv_anchor}'].lanes[{li}] references missing node '{nid}'.")
+                            errors.append(_unknown_id_msg(f"focus_views['{fv_anchor}'].lanes[{li}]", nid, valid_ids))
 
     if "closure_edges" in data:
         _lint_closure_list(data["closure_edges"], "closure_edges", node_map, errors)
@@ -586,24 +1261,29 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
     """Idempotently merge a Round 2+ delta payload into the accumulated graph."""
     if not isinstance(prev, dict) or not isinstance(delta, dict):
         raise ValueError("Both previous graph and delta must be JSON objects.")
+    if is_compact_delta(delta):
+        delta = normalize_payload(delta, prev_graph=prev)
     if not is_delta_payload(delta):
-        raise ValueError("Input passed to --merge is not a delta payload (missing delta_id/add_nodes).")
+        raise ValueError("Input passed to --merge is not a delta payload (missing delta_id/add_nodes/focus).")
 
     prev_err, _ = lint_payload(prev)
     if prev_err:
         raise ValueError("Previous graph is invalid: " + "; ".join(prev_err))
-    delta_err, _ = lint_payload(delta, prev_data=prev)
+    delta_copy = json.loads(json.dumps(delta, ensure_ascii=False))
+    delta_err, _ = lint_payload(delta_copy, prev_data=prev)
     if delta_err:
         raise ValueError("Delta payload is invalid: " + "; ".join(delta_err))
+    delta = delta_copy
 
     if prev.get("graph_id") and delta.get("graph_id") and prev["graph_id"] != delta["graph_id"]:
         raise ValueError(f"graph_id mismatch: prev={prev['graph_id']} vs delta={delta['graph_id']}")
+    if prev.get("slug") and delta.get("slug") and safe_slug(prev["slug"]) != safe_slug(delta["slug"]):
+        raise ValueError(f"slug mismatch: prev={prev['slug']} vs delta={delta['slug']}")
 
     applied = list(prev.get("applied_deltas", []))
     digests = dict(prev.get("applied_delta_digests", {}))
     delta_id = delta["delta_id"]
     dig = _delta_digest(delta)
-    # Idempotency check runs BEFORE round comparison so exact replay never fails as stale.
     if delta_id in applied:
         if delta_id in digests and digests[delta_id] != dig:
             raise ValueError(
@@ -630,7 +1310,7 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
     node_map = {n["id"]: n for n in merged.get("nodes", [])}
     focus_id = delta["focus_id"]
     if focus_id not in node_map:
-        raise ValueError(f"focus_id '{focus_id}' not found in previous graph.")
+        raise ValueError(_unknown_id_msg("focus_id", focus_id, list(node_map.keys())))
 
     new_round = cur_round + 1
     bfs_add: List[str] = []
@@ -642,10 +1322,18 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
         node_copy.setdefault("parent_id", focus_id)
         node_copy["added_in_round"] = new_round
         if nid in node_map:
-            if node_map[nid].get("label") != node_copy.get("label"):
-                raise ValueError(
-                    f"Conflicting node id '{nid}': '{node_map[nid].get('label')}' vs '{node_copy.get('label')}'"
-                )
+            existing_n = node_map[nid]
+            for fld in ("label", "summary", "detail", "english", "source", "source_ref"):
+                old_v = existing_n.get(fld)
+                new_v = node_copy.get(fld)
+                if new_v and old_v != new_v:
+                    raise ValueError(
+                        f"Conflicting node id '{nid}' on field '{fld}': {old_v!r} vs {new_v!r}"
+                    )
+                if old_v and fld in node_copy and new_v != old_v:
+                    raise ValueError(
+                        f"Conflicting node id '{nid}' on field '{fld}': {old_v!r} vs {new_v!r}"
+                    )
         else:
             merged["nodes"].append(node_copy)
             node_map[nid] = node_copy
@@ -660,40 +1348,83 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
             )
             lane_groups.setdefault(ltitle, []).append(nid)
 
-    existing_edges = {(e["source"], e["target"], e.get("relation", "")) for e in merged.get("edges", [])}
+    existing_edges_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {
+        (e["source"], e["target"]): e for e in merged.get("edges", [])
+    }
     for edge in delta.get("add_edges", []):
-        if edge["source"] not in node_map or edge["target"] not in node_map:
-            raise ValueError(f"add_edges references unknown node: {edge}")
-        key = (edge["source"], edge["target"], edge.get("relation", ""))
-        if key not in existing_edges:
+        if edge["source"] not in node_map:
+            raise ValueError(_unknown_id_msg("add_edges source", edge["source"], list(node_map.keys())))
+        if edge["target"] not in node_map:
+            raise ValueError(_unknown_id_msg("add_edges target", edge["target"], list(node_map.keys())))
+        pair_key = (edge["source"], edge["target"])
+        if pair_key in existing_edges_by_pair:
+            prev_e = existing_edges_by_pair[pair_key]
+            if (
+                prev_e.get("directed", True) != edge.get("directed", True)
+                or prev_e.get("relation_type", "other") != edge.get("relation_type", "other")
+                or (
+                    edge.get("relation")
+                    and prev_e.get("relation")
+                    and prev_e.get("relation") != edge.get("relation")
+                )
+            ):
+                raise ValueError(
+                    f"Conflicting edge ({edge['source']} -> {edge['target']}): "
+                    "differs from existing edge on directed, relation_type, or relation."
+                )
+        else:
             merged["edges"].append(edge)
-            existing_edges.add(key)
+            existing_edges_by_pair[pair_key] = edge
 
-    existing_closures = {
-        (c["from"], c["to"], c.get("label", "")) for c in merged.get("closure_edges", [])
+    existing_closures_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {
+        (c["from"], c["to"]): c for c in merged.get("closure_edges", [])
     }
     for ce in delta.get("add_closure_edges", []):
-        if ce["from"] not in node_map or ce["to"] not in node_map:
-            raise ValueError(f"add_closure_edges references unknown node: {ce}")
-        key = (ce["from"], ce["to"], ce.get("label", ""))
-        if key not in existing_closures:
+        if ce["from"] not in node_map:
+            raise ValueError(_unknown_id_msg("add_closure_edges from", ce["from"], list(node_map.keys())))
+        if ce["to"] not in node_map:
+            raise ValueError(_unknown_id_msg("add_closure_edges to", ce["to"], list(node_map.keys())))
+        c_pair = (ce["from"], ce["to"])
+        if c_pair in existing_closures_by_pair:
+            prev_c = existing_closures_by_pair[c_pair]
+            if prev_c.get("kind") != ce.get("kind") or (
+                ce.get("label") and prev_c.get("label") and prev_c.get("label") != ce.get("label")
+            ):
+                raise ValueError(
+                    f"Conflicting closure edge ({ce['from']} -> {ce['to']}): "
+                    f"existing=({prev_c.get('kind')!r}, {prev_c.get('label')!r}) vs "
+                    f"new=({ce.get('kind')!r}, {ce.get('label')!r})."
+                )
+        else:
             merged.setdefault("closure_edges", []).append(ce)
-            existing_closures.add(key)
+            existing_closures_by_pair[c_pair] = ce
 
     focus_views = merged.setdefault("focus_views", {})
     fv = focus_views.setdefault(focus_id, {"bfs_ids": [], "lanes": []})
     for bid in bfs_add:
         if bid not in fv["bfs_ids"]:
             fv["bfs_ids"].append(bid)
-    for idx, (ltitle, nids) in enumerate(lane_groups.items(), 1):
-        fv["lanes"].append(
-            {
+    if delta.get("add_lanes"):
+        for idx, aln in enumerate(delta["add_lanes"], 1):
+            l_entry: Dict[str, Any] = {
                 "id": f"r{new_round}_lane_{idx}",
-                "title": ltitle,
-                "anchor_id": focus_id,
-                "node_ids": nids,
+                "title": aln.get("title", ""),
+                "anchor_id": aln.get("anchor_id", focus_id),
+                "node_ids": list(aln.get("node_ids", [])),
             }
-        )
+            if aln.get("flat"):
+                l_entry["flat"] = True
+            fv["lanes"].append(l_entry)
+    else:
+        for idx, (ltitle, nids) in enumerate(lane_groups.items(), 1):
+            fv["lanes"].append(
+                {
+                    "id": f"r{new_round}_lane_{idx}",
+                    "title": ltitle,
+                    "anchor_id": focus_id,
+                    "node_ids": nids,
+                }
+            )
 
     merged["schema_version"] = SCHEMA_VERSION
     merged["round"] = new_round
@@ -707,6 +1438,9 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
         merged["terminal"] = True
         merged["next_hops"] = []
     elif "next_hops" in delta:
+        for hi, h in enumerate(delta["next_hops"]):
+            if h.get("node_id") not in node_map:
+                raise ValueError(_unknown_id_msg(f"next_hops[{hi}] node_id", h.get("node_id"), list(node_map.keys())))
         merged["next_hops"] = delta["next_hops"]
         merged["terminal"] = False
 
@@ -736,7 +1470,6 @@ def _build_parent_index(data: Dict[str, Any]) -> Dict[str, str]:
     for n in data.get("nodes", []):
         if n.get("parent_id"):
             parents[n["id"]] = n["parent_id"]
-    # BFS shortest-path fallback along edges
     if len(parents) < len(data.get("nodes", [])):
         adj: Dict[str, List[str]] = {}
         for e in data.get("edges", []):
@@ -794,6 +1527,8 @@ def _collect_overflow(
                 "label": n["label"],
                 "english": n.get("english", ""),
                 "summary": n["summary"],
+                "detail": n.get("detail", ""),
+                "source_ref": n.get("source_ref", ""),
                 "unverified": list(n.get("unverified_claims", [])),
                 "group": group_title,
                 "from_label": anchor_label,
@@ -825,7 +1560,6 @@ def _pick_active_view(
         and focus_id not in focus_views
         and focus_id in node_map
     ):
-        # Node never expanded: show it with its direct neighbours.
         nbrs: List[str] = []
         for e in data.get("edges", []):
             other = e["target"] if e["source"] == focus_id else (e["source"] if e["target"] == focus_id else None)
@@ -863,7 +1597,6 @@ def _pick_active_view(
         hidden_count = max(0, len(node_map) - len(vis_ids))
         return focus_id, bfs_ids, trimmed_lanes, breadcrumbs, hidden_count, overflow_nodes
 
-    # Overview or Round 1 / Root base view
     raw_lanes = [dict(ln, node_ids=list(ln.get("node_ids", []))) for ln in base_view.get("lanes", [])]
     raw_bfs = list(base_view.get("bfs_ids", []))
     if overview and focus_views:
@@ -878,28 +1611,30 @@ def _pick_active_view(
             continued = False
             if len(fv_lanes) == 1:
                 _ln0, new_nids0 = fv_lanes[0]
-                for target_ln in raw_lanes:
-                    if (
-                        not target_ln.get("flat")
-                        and target_ln.get("node_ids")
-                        and target_ln["node_ids"][-1] == fv_anchor
-                        and len(target_ln["node_ids"]) < MAX_DEPTH_OVERVIEW
-                    ):
-                        target_ln["node_ids"].extend(new_nids0)
-                        seen_all.update(new_nids0)
-                        continued = True
-                        break
+                if (_ln0.get("anchor_id") or fv_anchor) == fv_anchor and not _ln0.get("flat"):
+                    for target_ln in raw_lanes:
+                        if (
+                            not target_ln.get("flat")
+                            and target_ln.get("node_ids")
+                            and target_ln["node_ids"][-1] == fv_anchor
+                            and len(target_ln["node_ids"]) < MAX_DEPTH_OVERVIEW
+                        ):
+                            target_ln["node_ids"].extend(new_nids0)
+                            seen_all.update(new_nids0)
+                            continued = True
+                            break
 
             if not continued:
                 for ln, new_nids in fv_lanes:
-                    raw_lanes.append(
-                        {
-                            "id": ln["id"],
-                            "title": f"{ln['title']}",
-                            "anchor_id": fv_anchor,
-                            "node_ids": new_nids,
-                        }
-                    )
+                    l_copy: Dict[str, Any] = {
+                        "id": ln["id"],
+                        "title": f"{ln['title']}",
+                        "anchor_id": ln.get("anchor_id") or fv_anchor,
+                        "node_ids": new_nids,
+                    }
+                    if ln.get("flat"):
+                        l_copy["flat"] = True
+                    raw_lanes.append(l_copy)
                     seen_all.update(new_nids)
 
             flat = [b for b in fv.get("bfs_ids", []) if b not in seen_all]
@@ -938,7 +1673,6 @@ def _pick_active_view(
         anc_lbl = node_map.get(ln.get("anchor_id") or root_id, {}).get("label", root_lbl)
         _collect_overflow(node_map, ln.get("node_ids", []), _strip_path_prefix(ln.get("title", "")), anc_lbl, vis_ids, seen_ov, overflow_nodes)
     if overview:
-        # Ensure total coverage: any node not visible on SVG enters overflow_nodes
         extra_ids = [n["id"] for n in data.get("nodes", []) if n["id"] not in vis_ids and n["id"] not in seen_ov]
         _collect_overflow(node_map, extra_ids, T["other_nodes"], root_lbl, vis_ids, seen_ov, overflow_nodes)
         hidden_count = 0
@@ -960,7 +1694,7 @@ def _classify_bfs_sides(
             edge_info[dst] = rec + (True,)
         elif dst == anchor_id and src in bfs_ids and src not in edge_info:
             edge_info[src] = rec + (False,)
-    for e in edges:  # fallback: any edge touching the node (overview of later rounds)
+    for e in edges:
         for a, b, fwd in ((e["source"], e["target"], False), (e["target"], e["source"], True)):
             if a in bfs_ids and a not in edge_info and b != a:
                 edge_info[a] = (e.get("relation", ""), e.get("relation_type", "other"), e.get("directed", True), fwd)
@@ -987,7 +1721,6 @@ def _classify_bfs_sides(
     for bid in neutral:
         (left if len(left) <= len(right) else right).append(bid)
 
-    # Keep the two stacks within one card of each other (readable symmetric layout)
     while len(left) - len(right) > 1:
         right.append(left.pop())
     while len(right) - len(left) > 1:
@@ -1012,14 +1745,22 @@ def visible_closures(
     return [c for c in data.get("closure_edges", []) if c.get("from") in vis and c.get("to") in vis]
 
 
-def _edge_between(edges: List[Dict[str, Any]], a: str, b: str) -> Tuple[str, bool, bool]:
-    """Return (relation, directed, a_is_source) for the edge joining a and b."""
+def _resolve_edge(edges: List[Dict[str, Any]], a: str, b: str) -> Tuple[str, bool, bool, bool]:
+    """Return (relation, directed, a_is_source, found) for the edge joining a and b."""
     for e in edges:
         if e["source"] == a and e["target"] == b:
-            return e.get("relation", ""), e.get("directed", True), True
+            return e.get("relation", ""), e.get("directed", True), True, True
         if e["source"] == b and e["target"] == a:
-            return e.get("relation", ""), e.get("directed", True), False
-    return "", True, True
+            return e.get("relation", ""), e.get("directed", True), False, True
+    return "", False, True, False
+
+
+def _edge_between(edges: List[Dict[str, Any]], a: str, b: str) -> Tuple[str, bool, bool]:
+    """Backward-compatible 3-tuple (relation, directed, a_is_source)."""
+    rel, directed, fwd, found = _resolve_edge(edges, a, b)
+    if not found:
+        return "", True, True
+    return rel, directed, fwd
 
 
 I18N = {
@@ -1028,14 +1769,16 @@ I18N = {
         "step": "第 {n} 步", "path_n": "路径 {n}", "shared": "与路径 {n} 共用", "unverified": "待核验",
         "new": "新增", "figure": "原图", "closure": "回扣与交汇", "closure_chip": "回扣 {n}",
         "from": "从「{x}」展开", "more": "还有 {n} 层", "crumb": "学习路径", "hidden": "另有 {n} 个节点见完整图谱",
-        "analogy": "类比", "limit": "边界", "other_nodes": "其他节点",
+        "analogy": "类比", "limit": "边界", "other_nodes": "其他节点", "src_loc": "原图位置",
+        "all_nodes": "全部节点详情索引（{n} 个节点，无脚本亦可逐项阅读）", "relations": "关联关系",
     },
     "en": {
         "core": "Core concept", "focus": "Now exploring", "related": "Related ideas", "paths": "Deeper paths",
         "step": "Step {n}", "path_n": "Path {n}", "shared": "Shared with path {n}", "unverified": "Unverified",
         "new": "New", "figure": "From figure", "closure": "Loop-backs & crossings", "closure_chip": "Loop {n}",
         "from": "From \u201c{x}\u201d", "more": "{n} more", "crumb": "Your path", "hidden": "{n} more nodes in full map",
-        "analogy": "Analogy", "limit": "Limit", "other_nodes": "Other nodes",
+        "analogy": "Analogy", "limit": "Limit", "other_nodes": "Other nodes", "src_loc": "Figure location",
+        "all_nodes": "All node details ({n} nodes — readable without JavaScript)", "relations": "Connections",
     },
 }
 
@@ -1106,7 +1849,6 @@ def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
 def check_palette_contrast(min_ratio: float = 4.5) -> Tuple[bool, List[Dict[str, Any]]]:
     """Verify WCAG AA contrast on all active light/dark text+background combinations (including alpha blends)."""
     failures: List[Dict[str, Any]] = []
-    checked = 0
     for theme_name, pal in THEME_PALETTES.items():
         pairs = [
             ("ink on paper", pal["ink"], pal["paper"]),
@@ -1130,7 +1872,6 @@ def check_palette_contrast(min_ratio: float = 4.5) -> Tuple[bool, List[Dict[str,
             pairs.append((f"{k} pill on paper", pal[k], pal["paper"]))
             pairs.append((f"ink on {k}-panel", pal["ink"], _blend_alpha(pal[k], pal["paper"], 0.07)))
         for label, fg, bg in pairs:
-            checked += 1
             ratio = _contrast_ratio(fg, bg)
             if ratio < min_ratio:
                 failures.append({"theme": theme_name, "pair": label, "fg": fg, "bg": bg, "ratio": round(ratio, 2)})
@@ -1151,6 +1892,7 @@ def _build_svg_style() -> str:
         f"--line:{D['line']};--edge:{D['edge']};--hero:{D['hero']};--hero-ink:{D['hero-ink']};"
         f"--hero-sub:{D['hero-sub']};--clo:{D['clo']};--new:{D['new']};--warn:{D['warn']};"
         f"--c0:{D['c0']};--c1:{D['c1']};--c2:{D['c2']};--c3:{D['c3']}}}.bgt .onac{{fill:{D['onac']}}}}}\n"
+        ".bgt .node-a{text-decoration:none;outline:none}\n"
         ".bgt .card{fill:var(--card);stroke:var(--line);stroke-width:1.2}\n"
         ".bgt .hero{fill:var(--hero)}.bgt .hero-t{fill:var(--hero-ink)}.bgt .hero-s{fill:var(--hero-sub)}\n"
         ".bgt .ac0{--ac:var(--c0)}.bgt .ac1{--ac:var(--c1)}.bgt .ac2{--ac:var(--c2)}.bgt .ac3{--ac:var(--c3)}\n"
@@ -1174,7 +1916,9 @@ def _build_svg_style() -> str:
         ".bgt .node:hover .card,.bgt .node:focus-visible .card{stroke:var(--ink);stroke-opacity:.55}\n"
         ".bgt .node.is-sel .card{stroke:var(--clo);stroke-width:2.6}\n"
         ".bgt .node.is-sel .hero{stroke:var(--clo);stroke-width:3}\n"
-        ".bgt .is-dim{opacity:.26}\n"
+        ".bgt .edge.is-dim,.bgt .rail.is-dim,.bgt .edge-pill.is-dim{opacity:.22}\n"
+        ".bgt .node.is-dim .card{stroke-opacity:.4;filter:none}\n"
+        ".bgt .node.is-dim .hero{filter:none}\n"
         ".bgt .node,.bgt .edge,.bgt .rail,.bgt .edge-pill{transition:opacity .15s ease}"
     )
 
@@ -1199,21 +1943,6 @@ def _elbow_path(x1: float, y1: float, xm: float, x2: float, y2: float, r: float 
         f"Q {_fmt(xm)} {_fmt(y1)} {_fmt(xm)} {_fmt(y1 + sy * r)} "
         f"L {_fmt(xm)} {_fmt(y2 - sy * r)} "
         f"Q {_fmt(xm)} {_fmt(y2)} {_fmt(xm + ex * r)} {_fmt(y2)} "
-        f"L {_fmt(x2)} {_fmt(y2)}"
-    )
-
-
-def _drop_path(x1: float, y1: float, bus_y: float, x2: float, y2: float, r: float = 10.0) -> str:
-    """Rounded vertical-horizontal-vertical connector (top-down)."""
-    if abs(x1 - x2) < 1.0:
-        return f"M {_fmt(x1)} {_fmt(y1)} L {_fmt(x2)} {_fmt(y2)}"
-    sx = 1.0 if x2 >= x1 else -1.0
-    r = min(r, abs(x2 - x1) / 2, abs(bus_y - y1))
-    return (
-        f"M {_fmt(x1)} {_fmt(y1)} L {_fmt(x1)} {_fmt(bus_y - r)} "
-        f"Q {_fmt(x1)} {_fmt(bus_y)} {_fmt(x1 + sx * r)} {_fmt(bus_y)} "
-        f"L {_fmt(x2 - sx * r)} {_fmt(bus_y)} "
-        f"Q {_fmt(x2)} {_fmt(bus_y)} {_fmt(x2)} {_fmt(bus_y + r)} "
         f"L {_fmt(x2)} {_fmt(y2)}"
     )
 
@@ -1258,9 +1987,11 @@ def _check_layout_geometry(
                 errors.append(f"Header collision: {top_boxes[i][0]} overlaps {top_boxes[j][0]}")
 
     for tlbl, tx1, ty1, tx2, ty2, cbox in text_checks:
-        if tx1 < cbox[0] - 2.5 or ty1 < cbox[1] - 2.5 or tx2 > cbox[2] + 2.5 or ty2 > cbox[3] + 2.5:
-            errors.append(f"Text overflow in {tlbl}: text [{tx1:.1f},{ty1:.1f},{tx2:.1f},{ty2:.1f}] vs box {tuple(round(v, 1) for v in cbox)}")
-        elif tx1 < cbox[0] + 0.5 or ty1 < cbox[1] + 0.5 or tx2 > cbox[2] - 0.5 or ty2 > cbox[3] - 0.5:
+        if tx1 < cbox[0] + 1.5 or ty1 < cbox[1] + 0.5 or tx2 > cbox[2] - 1.5 or ty2 > cbox[3] - 0.5:
+            errors.append(
+                f"Text overflow in {tlbl}: text [{tx1:.1f},{ty1:.1f},{tx2:.1f},{ty2:.1f}] vs box {tuple(round(v, 1) for v in cbox)}"
+            )
+        elif tx1 < cbox[0] + 3.0 or ty1 < cbox[1] + 1.5 or tx2 > cbox[2] - 3.0 or ty2 > cbox[3] - 1.5:
             warnings.append(f"Tight text margin in {tlbl}")
 
     return errors, warnings
@@ -1288,7 +2019,6 @@ def render_svg_and_layout(
     left_ids, right_ids, rel_meta = _classify_bfs_sides(anchor_id, bfs_ids, edges, node_map)
 
     n_lanes = len(lanes)
-    # ---- sizing ------------------------------------------------------------
     if compact:
         M, pad = 18, 12
         f_title, f_sum, f_rel = 13.0, 11.5, 10.5
@@ -1317,13 +2047,16 @@ def render_svg_and_layout(
 
     max_depth = depth_cap
 
-    # ---- card measurement --------------------------------------------------
     def chips_for(nid: str, kind: str, lane_idx: Optional[int]) -> List[Tuple[str, str]]:
         node = node_map[nid]
         out: List[Tuple[str, str]] = []
         if cur_round > 1 and int(node.get("added_in_round", 1)) == cur_round:
             out.append((T["new"], "new"))
-        if node.get("source") == "figure":
+        src_ref = str(node.get("source_ref") or "").strip()
+        if src_ref:
+            prefix = f"{T['figure']}: " if node.get("source") == "figure" else ""
+            out.append((prefix + src_ref, "plain"))
+        elif node.get("source") == "figure":
             out.append((T["figure"], "plain"))
         if node.get("unverified_claims"):
             out.append((T["unverified"], "warn"))
@@ -1337,7 +2070,9 @@ def render_svg_and_layout(
     def flow_chips(chips: List[Tuple[str, str]], max_w: float) -> Tuple[List[Tuple[str, str, float, int]], int]:
         placed: List[Tuple[str, str, float, int]] = []
         x, row = 0.0, 0
-        for text, kind in chips:
+        chip_text_budget = max(24.0, max_w - 16.0)
+        for raw_text, kind in chips:
+            text = short_text(raw_text, chip_text_budget, 10.5, bold=True)
             w = measure_text_px(text, 10.5, bold=True) + 14
             if x + w > max_w and x > 0:
                 row += 1
@@ -1346,8 +2081,14 @@ def render_svg_and_layout(
             x += w + 5
         return placed, (row + 1 if placed else 0)
 
-    def measure_card(nid: str, w: int, kind: str, lane_idx: Optional[int] = None, step_no: int = 0,
-                     extra_chip: str = "") -> Dict[str, Any]:
+    def measure_card(
+        nid: str,
+        w: int,
+        kind: str,
+        lane_idx: Optional[int] = None,
+        step_no: int = 0,
+        extra_chip: str = "",
+    ) -> Dict[str, Any]:
         node = node_map[nid]
         off = 30 if kind == "step" else (6 if kind == "rel" else 0)
         title_w = w - 2 * pad - off
@@ -1355,10 +2096,16 @@ def render_svg_and_layout(
         title_h = max(len(t_lines) * f_title * LH, 20 if kind == "step" else 0)
         s_lines: List[str] = []
         if sum_lines_max:
-            s_lines = _fit_lines(node["summary"], w - 2 * pad - (6 if kind == "rel" else 0), f_sum, sum_lines_max if kind == "step" else 2, 5)
+            s_lines = _fit_lines(
+                node["summary"],
+                w - 2 * pad - (6 if kind == "rel" else 0),
+                f_sum,
+                sum_lines_max if kind == "step" else 2,
+                5,
+            )
         chip_list = chips_for(nid, kind, lane_idx)
         if extra_chip:
-            chip_list = [(short_text(extra_chip, w - 2 * pad - 14, 10.5, bold=True), "plain")] + chip_list
+            chip_list = [(short_text(extra_chip, w - 2 * pad - 16, 10.5, bold=True), "plain")] + chip_list
         chips, chip_rows = flow_chips(chip_list, w - 2 * pad)
         h = pad + title_h
         if s_lines:
@@ -1366,10 +2113,21 @@ def render_svg_and_layout(
         if chip_rows:
             h += 8 + chip_rows * 18 + (chip_rows - 1) * 4
         h += pad
-        return {"id": nid, "kind": kind, "w": w, "h": int(round(h)), "t_lines": t_lines, "title_h": title_h,
-                "s_lines": s_lines, "chips": chips, "chip_rows": chip_rows, "lane": lane_idx, "step_no": step_no, "off": off}
+        return {
+            "id": nid,
+            "kind": kind,
+            "w": w,
+            "h": int(round(h)),
+            "t_lines": t_lines,
+            "title_h": title_h,
+            "s_lines": s_lines,
+            "chips": chips,
+            "chip_rows": chip_rows,
+            "lane": lane_idx,
+            "step_no": step_no,
+            "off": off,
+        }
 
-    # hero
     hero_node = node_map[anchor_id]
     hp = 16 if compact else 22
     h_inner = hero_w - 2 * hp
@@ -1381,8 +2139,11 @@ def render_svg_and_layout(
     if not compact and hero_node.get("analogy"):
         ana = f"{T['analogy']}：{hero_node['analogy']}" if lang != "en" else f"{T['analogy']}: {hero_node['analogy']}"
         if hero_node.get("analogy_limit"):
-            ana += (f"（{T['limit']}：{hero_node['analogy_limit']}）" if lang != "en"
-                    else f" ({T['limit']}: {hero_node['analogy_limit']})")
+            ana += (
+                f"（{T['limit']}：{hero_node['analogy_limit']}）"
+                if lang != "en"
+                else f" ({T['limit']}: {hero_node['analogy_limit']})"
+            )
         hero_ana = wrap_text(ana, h_inner, 12.0, max_lines=6)
     hero_chips, hero_chip_rows = flow_chips(chips_for(anchor_id, "hero", None), h_inner)
     hero_h = hp + 14 + 8 + len(hero_title) * f_hero * 1.25
@@ -1398,6 +2159,7 @@ def render_svg_and_layout(
     left_ms = [measure_card(i, rel_w, "rel") for i in left_ids]
     right_ms = [measure_card(i, rel_w, "rel") for i in right_ids]
     stack_gap = 14 if compact else 18
+    eyebrow_reserve = 18.0
 
     def stack_h(ms: List[Dict[str, Any]]) -> float:
         return sum(m["h"] for m in ms) + stack_gap * max(0, len(ms) - 1)
@@ -1413,7 +2175,6 @@ def render_svg_and_layout(
     hero_cx = hero_x + hero_w / 2
 
     layers: Dict[str, List[str]] = {"panel": [], "edge": [], "pill": [], "card": [], "top": []}
-    edge_records: List[Dict[str, Any]] = []
     node_ctx: Dict[str, Dict[str, Any]] = {}
     visible: List[str] = []
     card_boxes: List[Tuple[str, Tuple[float, float, float, float]]] = []
@@ -1422,11 +2183,21 @@ def render_svg_and_layout(
     text_checks: List[Tuple[str, float, float, float, float, Tuple[float, float, float, float]]] = []
 
     def txt(x: float, y: float, s: str, size: float, cls: str = "ink", anchor: str = "start", extra: str = "") -> str:
-        return (f'<text x="{_fmt(x)}" y="{_fmt(y)}" font-size="{size}" class="{cls}" '
-                f'text-anchor="{anchor}"{extra}>{esc(s)}</text>')
+        return (
+            f'<text x="{_fmt(x)}" y="{_fmt(y)}" font-size="{size}" class="{cls}" '
+            f'text-anchor="{anchor}"{extra}>{esc(s)}</text>'
+        )
 
-    def rec_text(label: str, x: float, y_base: float, s: str, size: float, anchor: str, bold: bool,
-                 cbox: Tuple[float, float, float, float]) -> None:
+    def rec_text(
+        label: str,
+        x: float,
+        y_base: float,
+        s: str,
+        size: float,
+        anchor: str,
+        bold: bool,
+        cbox: Tuple[float, float, float, float],
+    ) -> None:
         tw = measure_text_px(s, size, bold=bold)
         if anchor == "middle":
             x1, x2 = x - tw / 2, x + tw / 2
@@ -1443,21 +2214,36 @@ def render_svg_and_layout(
         pw = measure_text_px(s, f_rel, bold=True) + 18
         pbox = (cx - pw / 2, cy - 10, cx + pw / 2, cy + 10)
         pill_boxes.append((f"{fr}->{to}:{s}", pbox))
+        rec_text(f"pill:{fr}->{to}", cx, cy + 4, s, f_rel, "middle", True, pbox)
         cls = "pill lane" if lane_cls else "pill"
         tcls = "act b" if lane_cls else "mut b"
-        return (f'<g class="edge-pill {lane_cls}" data-from="{esc(fr)}" data-to="{esc(to)}">'
-                f'<rect class="{cls}" x="{_fmt(pbox[0])}" y="{_fmt(pbox[1])}" width="{_fmt(pw)}" height="20" rx="10"/>'
-                + txt(cx, cy + 4, s, f_rel, tcls, "middle") + "</g>")
+        return (
+            f'<g class="edge-pill {lane_cls}" data-from="{esc(fr)}" data-to="{esc(to)}">'
+            f'<rect class="{cls}" x="{_fmt(pbox[0])}" y="{_fmt(pbox[1])}" width="{_fmt(pw)}" height="20" rx="10"/>'
+            + txt(cx, cy + 4, s, f_rel, tcls, "middle")
+            + "</g>"
+        )
 
-    def draw_chips(x0: float, y0: float, chips: List[Tuple[str, str, float, int]]) -> str:
+    def draw_chips(
+        nid: str,
+        x0: float,
+        y0: float,
+        chips: List[Tuple[str, str, float, int]],
+        cbox: Tuple[float, float, float, float],
+    ) -> str:
         out = []
-        for text, kind, cx, row in chips:
+        for ci, (text, kind, cx, row) in enumerate(chips):
             w = measure_text_px(text, 10.5, bold=True) + 14
             cy = y0 + row * 22
+            rbox = (x0 + cx, cy, x0 + cx + w, cy + 18)
             rect_cls = {"new": "chip new", "warn": "chip warn", "clo": "chip clo"}.get(kind, "chip")
             t_cls = {"new": "onac b", "warn": "chip-t warn b", "clo": "chip-t clo b"}.get(kind, "chip-t b")
-            out.append(f'<rect class="{rect_cls}" x="{_fmt(x0 + cx)}" y="{_fmt(cy)}" width="{_fmt(w)}" height="18" rx="9"/>')
+            out.append(
+                f'<rect class="{rect_cls}" x="{_fmt(rbox[0])}" y="{_fmt(rbox[1])}" width="{_fmt(w)}" height="18" rx="9"/>'
+            )
             out.append(txt(x0 + cx + w / 2, cy + 12.5, text, 10.5, t_cls, "middle"))
+            rec_text(f"chip:{nid}:{ci}", x0 + cx + w / 2, cy + 12.5, text, 10.5, "middle", True, rbox)
+            rec_text(f"card-chip:{nid}:{ci}", x0 + cx + w / 2, cy + 12.5, text, 10.5, "middle", True, cbox)
         return "".join(out)
 
     def draw_card(m: Dict[str, Any], x: float, y: float, ac: Optional[int]) -> None:
@@ -1466,11 +2252,16 @@ def render_svg_and_layout(
         cbox = (x, y, x + w, y + h)
         card_boxes.append((nid, cbox))
         tip = f"{node['label']}\n{node['summary']}"
+        if node.get("source_ref"):
+            tip += f"\n[{T['src_loc']}] {node['source_ref']}"
         if node.get("unverified_claims"):
             tip += "\n[" + T["unverified"] + "] " + "; ".join(node["unverified_claims"])
         acls = f" ac{ac}" if ac is not None else ""
-        g = [f'<g class="node{acls}" data-id="{esc(nid)}" tabindex="0" role="button" aria-label="{esc(node["label"])}">',
-             f"<title>{esc(tip)}</title>"]
+        g = [
+            f'<a href="#nd-{esc(nid)}" class="node-a" tabindex="-1">',
+            f'<g class="node{acls}" data-id="{esc(nid)}" tabindex="0" role="button" aria-label="{esc(node["label"])}">',
+            f"<title>{esc(tip)}</title>",
+        ]
         card_cls = "card step" if kind == "step" else "card"
         g.append(f'<rect class="{card_cls}" x="{_fmt(x)}" y="{_fmt(y)}" width="{w}" height="{h}" rx="12" filter="url(#sh)"/>')
         if kind == "rel":
@@ -1498,8 +2289,8 @@ def render_svg_and_layout(
                 sy += f_sum * 1.45
             cy += len(m["s_lines"]) * f_sum * 1.45
         if m["chips"]:
-            g.append(draw_chips(x + pad, cy + 8, m["chips"]))
-        g.append("</g>")
+            g.append(draw_chips(nid, x + pad, cy + 8, m["chips"], cbox))
+        g.append("</g></a>")
         layers["card"].append("".join(g))
         visible.append(nid)
 
@@ -1514,28 +2305,44 @@ def render_svg_and_layout(
         top_boxes.append(("crumb-label", (M, y + 4, M + lbl_w, y + 22)))
         x = M + lbl_w + 12
         hidden_str = T["hidden"].format(n=hidden_count) if hidden_count else ""
+        if hidden_count and compact:
+            hidden_str = short_text(hidden_str, cw * 0.34, 11.5)
         hidden_w = (measure_text_px(hidden_str, 11.5) + 18) if hidden_count else 0.0
-        avail = cw + M - x - hidden_w
+        avail = max(80.0, cw + M - x - hidden_w)
+        crumb_cap_px = 170.0
 
-        def crumb_widths(items: List[str]) -> List[float]:
-            return [measure_text_px(short_text(s, 170, 12, bold=True), 12, bold=True) + 22 for s in items]
+        def crumb_widths(items: List[str], cap_px: float) -> List[float]:
+            return [measure_text_px(short_text(s, cap_px, 12, bold=True), 12, bold=True) + 22 for s in items]
 
         items = crumbs[:]
-        while sum(crumb_widths(items)) + 16 * (len(items) - 1) > avail and len(items) > 2:
+        while sum(crumb_widths(items, crumb_cap_px)) + 16 * (len(items) - 1) > avail and len(items) > 2:
             if len(items) > 3 and "…" not in items:
                 items = [items[0], "…"] + items[-2:]
             elif "…" in items and len(items) > 3:
                 items.pop(2)
             else:
                 items = [items[0], items[-1]]
+
+        # Dynamic per-crumb budget when <= 2 items still exceed avail (prevents compact 2-crumb collision).
+        if sum(crumb_widths(items, crumb_cap_px)) + 16 * (len(items) - 1) > avail:
+            dots_cnt = sum(1 for it in items if it == "…")
+            text_cnt = max(1, len(items) - dots_cnt)
+            dots_w = dots_cnt * (measure_text_px("…", 12, bold=True) + 22)
+            fixed_pad = 22 * text_cnt + 16 * max(0, len(items) - 1) + dots_w
+            crumb_cap_px = max(28.0, (avail - fixed_pad) / text_cnt - 2.0)
+
         layers["top"].append(txt(M, y + 17.5, label_t, 11.5, "mut b"))
         for ci, s in enumerate(items):
-            s2 = short_text(s, 170, 12, bold=True)
+            s2 = short_text(s, crumb_cap_px, 12, bold=True)
             w = measure_text_px(s2, 12, bold=True) + 22
             last = ci == len(items) - 1
-            top_boxes.append((f"crumb:{ci}", (x, y + 3, x + w, y + 27)))
-            layers["top"].append(f'<rect class="crumb{" last" if last else ""}" x="{_fmt(x)}" y="{_fmt(y + 3)}" width="{_fmt(w)}" height="24" rx="12"/>')
+            c_rect = (x, y + 3, x + w, y + 27)
+            top_boxes.append((f"crumb:{ci}", c_rect))
+            layers["top"].append(
+                f'<rect class="crumb{" last" if last else ""}" x="{_fmt(x)}" y="{_fmt(y + 3)}" width="{_fmt(w)}" height="24" rx="12"/>'
+            )
             layers["top"].append(txt(x + w / 2, y + 19, s2, 12, "onac b" if last else "ink b", "middle"))
+            rec_text(f"crumb:{ci}:txt", x + w / 2, y + 19, s2, 12, "middle", True, c_rect)
             x += w
             if not last:
                 layers["top"].append(txt(x + 8, y + 19, "›", 14, "mut", "middle"))
@@ -1547,16 +2354,24 @@ def render_svg_and_layout(
         crumb_h = 50.0
     y += crumb_h
 
-    row_h = max(hero_h, stack_h(left_ms), stack_h(right_ms))
+    left_req_h = (stack_h(left_ms) + eyebrow_reserve) if left_ms else 0.0
+    right_req_h = (stack_h(right_ms) + eyebrow_reserve) if right_ms else 0.0
+    row_h = max(float(hero_h), left_req_h, right_req_h)
     hero_y = y + (row_h - hero_h) / 2
     hero_cy = hero_y + hero_h / 2
 
     # hero card
     hbox = (hero_x, hero_y, hero_x + hero_w, hero_y + hero_h)
     card_boxes.append((anchor_id, hbox))
-    hg = [f'<g class="node" data-id="{esc(anchor_id)}" tabindex="0" role="button" aria-label="{esc(hero_node["label"])}">',
-          f"<title>{esc(hero_node['label'] + chr(10) + hero_node['summary'])}</title>",
-          f'<rect class="hero" x="{_fmt(hero_x)}" y="{_fmt(hero_y)}" width="{hero_w}" height="{hero_h}" rx="20" filter="url(#sh)"/>']
+    hero_tip = hero_node["label"] + "\n" + hero_node["summary"]
+    if hero_node.get("source_ref"):
+        hero_tip += f"\n[{T['src_loc']}] {hero_node['source_ref']}"
+    hg = [
+        f'<a href="#nd-{esc(anchor_id)}" class="node-a" tabindex="-1">',
+        f'<g class="node" data-id="{esc(anchor_id)}" tabindex="0" role="button" aria-label="{esc(hero_node["label"])}">',
+        f"<title>{esc(hero_tip)}</title>",
+        f'<rect class="hero" x="{_fmt(hero_x)}" y="{_fmt(hero_y)}" width="{hero_w}" height="{hero_h}" rx="20" filter="url(#sh)"/>',
+    ]
     hx0 = hero_x + hp
     hy = hero_y + hp
     eyebrow = T["focus"] if (cur_round > 1 and anchor_id != data.get("root_id")) else T["core"]
@@ -1585,61 +2400,83 @@ def render_svg_and_layout(
             rec_text(f"hero:{anchor_id}:ana", hx0, hy - 3.5, line, 12.0, "start", False, hbox)
     if hero_chips:
         hy += 10
-        for text, kind, cx, row in hero_chips:
+        for ci, (text, kind, cx, row) in enumerate(hero_chips):
             w = measure_text_px(text, 10.5, bold=True) + 14
             cyy = hy + row * 22
+            rbox = (hx0 + cx, cyy, hx0 + cx + w, cyy + 18)
             if kind == "new":
-                hg.append(f'<rect class="chip new" x="{_fmt(hx0 + cx)}" y="{_fmt(cyy)}" width="{_fmt(w)}" height="18" rx="9"/>')
+                hg.append(f'<rect class="chip new" x="{_fmt(rbox[0])}" y="{_fmt(cyy)}" width="{_fmt(w)}" height="18" rx="9"/>')
                 hg.append(txt(hx0 + cx + w / 2, cyy + 12.5, text, 10.5, "onac b", "middle"))
             else:
-                hg.append(f'<rect x="{_fmt(hx0 + cx)}" y="{_fmt(cyy)}" width="{_fmt(w)}" height="18" rx="9" fill="none" stroke="#BCC6DD" stroke-width="1"/>')
+                hg.append(
+                    f'<rect x="{_fmt(rbox[0])}" y="{_fmt(cyy)}" width="{_fmt(w)}" height="18" rx="9" fill="none" stroke="#BCC6DD" stroke-width="1"/>'
+                )
                 hg.append(txt(hx0 + cx + w / 2, cyy + 12.5, text, 10.5, "hero-s b", "middle"))
-    hg.append("</g>")
+            rec_text(f"hero-chip:{anchor_id}:{ci}", hx0 + cx + w / 2, cyy + 12.5, text, 10.5, "middle", True, rbox)
+            rec_text(f"hero-card-chip:{anchor_id}:{ci}", hx0 + cx + w / 2, cyy + 12.5, text, 10.5, "middle", True, hbox)
+    hg.append("</g></a>")
     layers["card"].append("".join(hg))
     visible.append(anchor_id)
     node_ctx[anchor_id] = {"role": "focus" if (cur_round > 1 and anchor_id != data.get("root_id")) else "core"}
 
     # related stacks
+    stack_bottom_max = hero_y + hero_h
+
     def place_stack(ms: List[Dict[str, Any]], is_left: bool) -> None:
+        nonlocal stack_bottom_max
         if not ms:
             return
         total = stack_h(ms)
-        cy = hero_y + hero_h / 2 - total / 2 if total >= hero_h else hero_y + (hero_h - total) / 2
-        x = (bx0) if is_left else (hero_x + hero_w + gap)
+        ideal_cy = hero_y + (hero_h - total) / 2
+        cy = max(y + eyebrow_reserve, ideal_cy)
+        x = bx0 if is_left else (hero_x + hero_w + gap)
         eyebrow_x = x
-        layers["top"].append(txt(eyebrow_x + 2, cy - 10, T["related"], 11.5, "mut b", extra=' letter-spacing="0.6"'))
+        eyebrow_w = measure_text_px(T["related"], 11.5, bold=True) + 6
+        eyebrow_box = (eyebrow_x, cy - 20, eyebrow_x + eyebrow_w, cy - 3)
+        top_boxes.append((f"related-hdr-{'L' if is_left else 'R'}", eyebrow_box))
+        layers["top"].append(txt(eyebrow_x + 2, cy - 7, T["related"], 11.5, "mut b", extra=' letter-spacing="0.6"'))
         edge_x = hero_x if is_left else hero_x + hero_w
         bus_x = (hero_x - 24) if is_left else (hero_x + hero_w + 24)
         for m in ms:
             nid = m["id"]
             draw_card(m, x, cy, None)
             ccy = cy + m["h"] / 2
-            rel, directed, forward = rel_meta.get(nid, ("", True, True))
+            rel_direct, dir_direct, fwd_direct, found_direct = _resolve_edge(edges, anchor_id, nid)
+            if found_direct:
+                rel, directed, forward = rel_direct, dir_direct, fwd_direct
+            else:
+                rel, directed, forward = rel_meta.get(nid, ("", False, True))
             card_edge = (x + rel_w) if is_left else x
-            if forward or not directed:
+            if not found_direct:
+                d = _elbow_path(edge_x, hero_cy, bus_x, card_edge, ccy)
+                layers["edge"].append(
+                    f'<path class="edge" stroke-dasharray="4 4" data-from="{esc(anchor_id)}" data-to="{esc(nid)}" d="{d}"/>'
+                )
+            elif forward or not directed:
                 d = _elbow_path(edge_x, hero_cy, bus_x, card_edge, ccy)
                 mk = ' marker-end="url(#mk-edge)"' if directed else ""
+                layers["edge"].append(f'<path class="edge" data-from="{esc(anchor_id)}" data-to="{esc(nid)}" d="{d}"{mk}/>')
             else:
                 d = _elbow_path(card_edge, ccy, bus_x, edge_x, hero_cy)
-                mk = ' marker-end="url(#mk-edge)"'
-            layers["edge"].append(f'<path class="edge" data-from="{esc(anchor_id)}" data-to="{esc(nid)}" d="{d}"{mk}/>')
-            if not directed:
+                layers["edge"].append(
+                    f'<path class="edge" data-from="{esc(nid)}" data-to="{esc(anchor_id)}" d="{d}" marker-end="url(#mk-edge)"/>'
+                )
+            if found_direct and not directed:
                 layers["edge"].append(f'<circle class="mk-edge" cx="{_fmt(edge_x)}" cy="{_fmt(hero_cy)}" r="3.2"/>')
                 layers["edge"].append(f'<circle class="mk-edge" cx="{_fmt(card_edge)}" cy="{_fmt(ccy)}" r="3.2"/>')
-            if rel:
+            if found_direct and rel:
                 stub_mid = (bus_x + card_edge) / 2
                 layers["pill"].append(pill(stub_mid, ccy, rel, anchor_id, nid))
-            edge_records.append({"from": anchor_id, "to": nid, "relation": rel})
-            node_ctx[nid] = {"role": "related", "relation": rel}
+            node_ctx[nid] = {"role": "related", "relation": rel if found_direct else ""}
             cy += m["h"] + stack_gap
+        stack_bottom_max = max(stack_bottom_max, cy - stack_gap)
 
     place_stack(left_ms, True)
     place_stack(right_ms, False)
-    y += row_h
+    y = max(y + row_h, stack_bottom_max)
 
     # lanes
     lane_bottom = y
-    card_pos: Dict[str, Tuple[float, float, int, int]] = {}
     if lanes:
         y_bus = y + 36
         y_panel = y_bus + 28
@@ -1647,24 +2484,37 @@ def render_svg_and_layout(
         lane_ms: List[List[Dict[str, Any]]] = []
         hdr_hs: List[float] = []
         hdr_lines: List[List[str]] = []
+        has_any_step0_rel = False
         for li, ln in enumerate(lanes):
+            ln_anchor = ln.get("anchor_id") or anchor_id
             title = _strip_path_prefix(ln.get("title", "")) or T["path_n"].format(n=li + 1)
             tl = wrap_text(title, step_w - 34, 13.5, max_lines=2, bold=True)
             hdr_lines.append(tl)
-            hdr_hs.append(len(tl) * 13.5 * 1.3 + (15 if ln.get("anchor_id") and ln.get("anchor_id") != anchor_id else 0))
+            hdr_hs.append(len(tl) * 13.5 * 1.3 + (15 if ln_anchor != anchor_id else 0))
             if ln.get("flat"):
-                ms = [measure_card(nid, step_w, "rel", li, 0, _edge_between(edges, ln.get("anchor_id") or anchor_id, nid)[0])
-                      for nid in ln.get("node_ids", [])[:6]]
+                ms = [
+                    measure_card(nid, step_w, "rel", li, 0, _resolve_edge(edges, ln_anchor, nid)[0])
+                    for nid in ln.get("node_ids", [])[:6]
+                ]
             else:
-                ms = [measure_card(nid, step_w, "step", li, di + 1) for di, nid in enumerate(ln.get("node_ids", [])[:max_depth])]
+                nids_slice = ln.get("node_ids", [])[:max_depth]
+                ms = [measure_card(nid, step_w, "step", li, di + 1) for di, nid in enumerate(nids_slice)]
+                if nids_slice:
+                    r0, _, _, f0 = _resolve_edge(edges, ln_anchor, nids_slice[0])
+                    if f0 and r0:
+                        has_any_step0_rel = True
             lane_ms.append(ms)
         hdr_h = max(hdr_hs) + 2 * 12
         rail_gap = 40 if not compact else 32
+        step0_gap = rail_gap if has_any_step0_rel else 16
         gaps = [14 if ln.get("flat") else rail_gap for ln in lanes]
         panel_inner = [sum(m["h"] for m in ms) + g * max(0, len(ms) - 1) for ms, g in zip(lane_ms, gaps)]
-        has_more = [ln.get("_full_len", len(ln.get("node_ids", []))) > len(ms) and not ln.get("flat") for ln, ms in zip(lanes, lane_ms)]
+        has_more = [
+            ln.get("_full_len", len(ln.get("node_ids", []))) > len(ms) and not ln.get("flat")
+            for ln, ms in zip(lanes, lane_ms)
+        ]
         body_h = max(panel_inner) + (26 if any(has_more) else 0)
-        panel_h = hdr_h + 16 + body_h + lane_pad
+        panel_h = hdr_h + step0_gap + body_h + lane_pad
 
         trunk_x = hero_cx
         centers = [lane_x0 + li * (lane_w + lane_gap) + lane_w / 2 for li in range(n_lanes)]
@@ -1673,64 +2523,124 @@ def render_svg_and_layout(
             xs = centers + [trunk_x]
             layers["edge"].append(f'<path class="edge" d="M {_fmt(min(xs))} {_fmt(y_bus)} L {_fmt(max(xs))} {_fmt(y_bus)}"/>')
         for li, cx in enumerate(centers):
-            layers["edge"].append(
-                f'<path class="edge" data-from="{esc(anchor_id)}" data-to="{esc(lanes[li].get("node_ids", [anchor_id])[0] if lanes[li].get("node_ids") else anchor_id)}" '
-                f'd="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}" marker-end="url(#mk-edge)"/>')
+            ln = lanes[li]
+            ln_anchor = ln.get("anchor_id") or anchor_id
+            first_nids = ln.get("node_ids", [])
+            if ln_anchor != anchor_id:
+                # Overview sub-lane anchored on a non-root node: neutral dashed grouping drop, NO false root causal edge.
+                layers["edge"].append(
+                    f'<path class="edge" stroke-dasharray="4 4" d="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}"/>'
+                )
+            elif first_nids:
+                first_id = first_nids[0]
+                _, dir0, fwd0, fnd0 = _resolve_edge(edges, anchor_id, first_id)
+                if not fnd0:
+                    layers["edge"].append(
+                        f'<path class="edge" stroke-dasharray="4 4" d="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}"/>'
+                    )
+                elif not dir0:
+                    layers["edge"].append(
+                        f'<path class="edge" data-from="{esc(anchor_id)}" data-to="{esc(first_id)}" '
+                        f'd="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}"/>'
+                    )
+                elif fwd0:
+                    layers["edge"].append(
+                        f'<path class="edge" data-from="{esc(anchor_id)}" data-to="{esc(first_id)}" '
+                        f'd="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}" marker-end="url(#mk-edge)"/>'
+                    )
+                else:
+                    layers["edge"].append(
+                        f'<path class="edge" data-from="{esc(first_id)}" data-to="{esc(anchor_id)}" '
+                        f'd="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}" marker-start="url(#mkr-edge)"/>'
+                    )
+            else:
+                layers["edge"].append(f'<path class="edge" d="M {_fmt(cx)} {_fmt(y_bus)} L {_fmt(cx)} {_fmt(y_panel)}"/>')
+
         paths_pw = measure_text_px(T["paths"], f_rel, True) + 20
-        pill_boxes.append(("paths-header", (trunk_x - paths_pw / 2, y_bus - 26, trunk_x + paths_pw / 2, y_bus - 6)))
+        p_hdr_box = (trunk_x - paths_pw / 2, y_bus - 26, trunk_x + paths_pw / 2, y_bus - 6)
+        pill_boxes.append(("paths-header", p_hdr_box))
+        rec_text("pill:paths-header", trunk_x, y_bus - 12, T["paths"], f_rel, "middle", True, p_hdr_box)
         layers["pill"].append(
-            f'<g><rect class="pill" x="{_fmt(trunk_x - paths_pw / 2)}" y="{_fmt(y_bus - 26)}" '
+            f'<g><rect class="pill" x="{_fmt(p_hdr_box[0])}" y="{_fmt(p_hdr_box[1])}" '
             f'width="{_fmt(paths_pw)}" height="20" rx="10"/>'
-            + txt(trunk_x, y_bus - 12, T["paths"], f_rel, "mut b", "middle") + "</g>"
+            + txt(trunk_x, y_bus - 12, T["paths"], f_rel, "mut b", "middle")
+            + "</g>"
         )
 
         for li, ln in enumerate(lanes):
             ac = li % LANE_COUNT_ACCENTS
+            ln_anchor = ln.get("anchor_id") or anchor_id
             px = lane_x0 + li * (lane_w + lane_gap)
             cxl = px + lane_w / 2
             hdr_box = (px, y_panel, px + lane_w, y_panel + hdr_h)
-            g = [f'<g class="ac{ac}">',
-                 f'<rect class="panel" x="{_fmt(px)}" y="{_fmt(y_panel)}" width="{lane_w}" height="{_fmt(panel_h)}" rx="18"/>',
-                 f'<circle class="acf" cx="{_fmt(px + lane_pad + 11)}" cy="{_fmt(y_panel + 12 + 11)}" r="11"/>',
-                 txt(px + lane_pad + 11, y_panel + 12 + 15.3, str(li + 1), 12.5, "onac b", "middle")]
+            g = [
+                f'<g class="ac{ac}">',
+                f'<rect class="panel" x="{_fmt(px)}" y="{_fmt(y_panel)}" width="{lane_w}" height="{_fmt(panel_h)}" rx="18"/>',
+                f'<circle class="acf" cx="{_fmt(px + lane_pad + 11)}" cy="{_fmt(y_panel + 12 + 11)}" r="11"/>',
+                txt(px + lane_pad + 11, y_panel + 12 + 15.3, str(li + 1), 12.5, "onac b", "middle"),
+            ]
             ty = y_panel + 12 + 13.5
             for line in hdr_lines[li]:
                 g.append(txt(px + lane_pad + 30, ty, line, 13.5, "ink b"))
                 rec_text(f"lane:{li}:title", px + lane_pad + 30, ty, line, 13.5, "start", True, hdr_box)
                 ty += 13.5 * 1.3
-            if ln.get("anchor_id") and ln.get("anchor_id") != anchor_id and ln["anchor_id"] in node_map:
-                sub = short_text(T["from"].format(x=node_map[ln["anchor_id"]]["label"]), step_w - 34, 11)
+            if ln_anchor != anchor_id and ln_anchor in node_map:
+                sub = short_text(T["from"].format(x=node_map[ln_anchor]["label"]), step_w - 34, 11)
                 g.append(txt(px + lane_pad + 30, ty + 0.5, sub, 11, "mut"))
                 rec_text(f"lane:{li}:sub", px + lane_pad + 30, ty + 0.5, sub, 11, "start", False, hdr_box)
             g.append("</g>")
             layers["panel"].append("".join(g))
 
-            cy = y_panel + hdr_h + 16
+            cy = y_panel + hdr_h + step0_gap
             ms = lane_ms[li]
             prev_bottom = y_panel + hdr_h
-            prev_id = anchor_id
+            prev_id = ln_anchor
             if ln.get("flat"):
+                cy_flat = y_panel + hdr_h + 16
                 for m in ms:
-                    draw_card(m, px + lane_pad, cy, ac)
-                    rel = _edge_between(edges, ln.get("anchor_id") or anchor_id, m["id"])[0]
+                    draw_card(m, px + lane_pad, cy_flat, ac)
+                    rel = _resolve_edge(edges, ln_anchor, m["id"])[0]
                     node_ctx.setdefault(m["id"], {"role": "related", "relation": rel})
-                    cy += m["h"] + 14
+                    cy_flat += m["h"] + 14
                 continue
             for di, m in enumerate(ms):
                 cx0 = px + lane_pad
-                rel, directed, _fw = _edge_between(edges, prev_id, m["id"])
-                rail_marker = f' marker-end="url(#mk{ac})"'
-                layers["edge"].append(
-                    f'<g class="ac{ac}"><path class="rail" data-from="{esc(prev_id)}" data-to="{esc(m["id"])}" '
-                    f'd="M {_fmt(cxl)} {_fmt(prev_bottom)} L {_fmt(cxl)} {_fmt(cy)}"{rail_marker}/></g>')
-                if di > 0 and rel:
-                    layers["pill"].append(f'<g class="ac{ac}">' + pill(cxl, (prev_bottom + cy) / 2, rel, prev_id, m["id"], "lane") + "</g>")
-                if di > 0:
-                    edge_records.append({"from": prev_id, "to": m["id"], "relation": rel})
+                rel, directed, forward, found = _resolve_edge(edges, prev_id, m["id"])
+                if not found:
+                    layers["edge"].append(
+                        f'<g class="ac{ac}"><path class="rail" stroke-dasharray="4 4" '
+                        f'd="M {_fmt(cxl)} {_fmt(prev_bottom)} L {_fmt(cxl)} {_fmt(cy)}"/></g>'
+                    )
+                elif not directed:
+                    layers["edge"].append(
+                        f'<g class="ac{ac}"><path class="rail" data-from="{esc(prev_id)}" data-to="{esc(m["id"])}" '
+                        f'd="M {_fmt(cxl)} {_fmt(prev_bottom)} L {_fmt(cxl)} {_fmt(cy)}"/></g>'
+                    )
+                elif forward:
+                    layers["edge"].append(
+                        f'<g class="ac{ac}"><path class="rail" data-from="{esc(prev_id)}" data-to="{esc(m["id"])}" '
+                        f'd="M {_fmt(cxl)} {_fmt(prev_bottom)} L {_fmt(cxl)} {_fmt(cy)}" marker-end="url(#mk{ac})"/></g>'
+                    )
+                else:
+                    layers["edge"].append(
+                        f'<g class="ac{ac}"><path class="rail" data-from="{esc(m["id"])}" data-to="{esc(prev_id)}" '
+                        f'd="M {_fmt(cxl)} {_fmt(prev_bottom)} L {_fmt(cxl)} {_fmt(cy)}" marker-start="url(#mkr{ac})"/></g>'
+                    )
+                if found and rel:
+                    d_from, d_to = (prev_id, m["id"]) if (forward or not directed) else (m["id"], prev_id)
+                    layers["pill"].append(
+                        f'<g class="ac{ac}">' + pill(cxl, (prev_bottom + cy) / 2, rel, d_from, d_to, "lane") + "</g>"
+                    )
                 draw_card(m, cx0, cy, ac)
-                card_pos[m["id"]] = (cx0, cy, m["w"], m["h"])
-                node_ctx.setdefault(m["id"], {"role": "step", "lane": li + 1, "step": di + 1,
-                                              "lane_title": _strip_path_prefix(ln.get("title", ""))})
+                node_ctx.setdefault(
+                    m["id"],
+                    {
+                        "role": "step",
+                        "lane": li + 1,
+                        "step": di + 1,
+                        "lane_title": _strip_path_prefix(ln.get("title", "")),
+                    },
+                )
                 prev_bottom = cy + m["h"]
                 prev_id = m["id"]
                 cy += m["h"] + rail_gap
@@ -1740,7 +2650,7 @@ def render_svg_and_layout(
         lane_bottom = y_panel + panel_h
     y = lane_bottom
 
-    # closures legend (never truncated)
+    # closures legend
     clo_items = [c for c in closures if c["from"] in node_map and c["to"] in node_map]
     if clo_items:
         y += 28
@@ -1753,9 +2663,11 @@ def render_svg_and_layout(
                 body += f"：{ce['label']}" if lang != "en" else f": {ce['label']}"
             rows.append((ci + 1, wrap_text(body, cw - 70, 12.5, max_lines=3)))
         pnl_h = 16 + 22 + sum(len(r[1]) * 12.5 * 1.45 + 12 for r in rows) + 6
+        clo_box = (float(M), y, float(M + cw), y + pnl_h)
         layers["panel"].append(
             f'<rect x="{_fmt(M)}" y="{_fmt(y)}" width="{_fmt(cw)}" height="{_fmt(pnl_h)}" rx="16" '
-            f'fill="var(--clo)" fill-opacity=".06" stroke="var(--clo)" stroke-opacity=".35" stroke-width="1.2"/>')
+            f'fill="var(--clo)" fill-opacity=".06" stroke="var(--clo)" stroke-opacity=".35" stroke-width="1.2"/>'
+        )
         layers["panel"].append(txt(M + 18, y + 26, T["closure"], 13, "ink b"))
         ry = y + 16 + 22
         for idx, lines in rows:
@@ -1765,10 +2677,12 @@ def render_svg_and_layout(
                 f'<g class="clo-row" data-from="{esc(ce["from"])}" data-to="{esc(ce["to"])}">'
                 f'<rect class="clo-bg" x="{_fmt(M + 8)}" y="{_fmt(ry - 4)}" width="{_fmt(cw - 16)}" height="{_fmt(hh - 2)}" rx="8" fill="none"/>'
                 f'<circle class="clo-dot" cx="{_fmt(M + 26)}" cy="{_fmt(ry + 10)}" r="9"/>'
-                + txt(M + 26, ry + 14, str(idx), 11, "onac b", "middle"))
+                + txt(M + 26, ry + 14, str(idx), 11, "onac b", "middle")
+            )
             ly = ry + 13
             for ln_ in lines:
                 layers["panel"].append(txt(M + 46, ly, ln_, 12.5, "ink"))
+                rec_text(f"clo:{idx}", M + 46, ly, ln_, 12.5, "start", False, clo_box)
                 ly += 12.5 * 1.45
             layers["panel"].append("</g>")
             ry += hh
@@ -1779,13 +2693,21 @@ def render_svg_and_layout(
         card_boxes, pill_boxes, top_boxes, text_checks, canvas_w, canvas_h
     )
 
-    defs = ('<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%">'
-            '<feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#1B2433" flood-opacity="0.10"/></filter>'
-            + "".join(
-                f'<marker id="mk{k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
-                f'<path class="mk{k}" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker>' for k in range(4))
-            + '<marker id="mk-edge" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
-              '<path class="mk-edge" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker></defs>')
+    defs = (
+        '<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%">'
+        '<feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#1B2433" flood-opacity="0.10"/></filter>'
+        + "".join(
+            f'<marker id="mk{k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
+            f'<path class="mk{k}" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker>'
+            f'<marker id="mkr{k}" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
+            f'<path class="mk{k}" d="M 9.5 1.5 L 0.5 5 L 9.5 8.5 z"/></marker>'
+            for k in range(4)
+        )
+        + '<marker id="mk-edge" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
+        '<path class="mk-edge" d="M 0.5 1.5 L 9.5 5 L 0.5 8.5 z"/></marker>'
+        '<marker id="mkr-edge" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">'
+        '<path class="mk-edge" d="M 9.5 1.5 L 0.5 5 L 9.5 8.5 z"/></marker></defs>'
+    )
     font = "-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC','Segoe UI',sans-serif"
     svg_doc = (
         f'<svg class="bgt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {canvas_w} {canvas_h}" width="100%" '
@@ -1793,11 +2715,16 @@ def render_svg_and_layout(
         f'style="max-width:{canvas_w}px;height:auto;display:block;font-family:{font};">\n'
         f"<style>{SVG_STYLE}</style>\n{defs}\n"
         f'<rect class="paper" x="0.5" y="0.5" width="{canvas_w - 1}" height="{canvas_h - 1}" rx="22"/>\n'
-        + "\n".join(layers["top"]) + "\n"
-        + "\n".join(layers["panel"]) + "\n"
-        + "\n".join(layers["edge"]) + "\n"
-        + "\n".join(layers["pill"]) + "\n"
-        + "\n".join(layers["card"]) + "\n</svg>"
+        + "\n".join(layers["top"])
+        + "\n"
+        + "\n".join(layers["panel"])
+        + "\n"
+        + "\n".join(layers["edge"])
+        + "\n"
+        + "\n".join(layers["pill"])
+        + "\n"
+        + "\n".join(layers["card"])
+        + "\n</svg>"
     )
 
     new_ids = [n["id"] for n in data["nodes"] if cur_round > 1 and int(n.get("added_in_round", 1)) == cur_round]
@@ -1807,7 +2734,6 @@ def render_svg_and_layout(
         "anchor_id": anchor_id,
         "visible_node_ids": visible,
         "overflow_nodes": overflow_nodes,
-        "edge_records": edge_records,
         "node_ctx": node_ctx,
         "new_node_ids": new_ids,
         "breadcrumbs": breadcrumbs,
@@ -1834,10 +2760,72 @@ def _html_ctx_label(T: Dict[str, str], ctx: Dict[str, Any]) -> str:
     return ""
 
 
+def _node_edge_summaries(nid: str, node_map: Dict[str, Dict[str, Any]], edges: List[Dict[str, Any]], lang: str) -> List[str]:
+    out: List[str] = []
+    for e in edges:
+        src, dst = e.get("source", ""), e.get("target", "")
+        if src != nid and dst != nid:
+            continue
+        rel = e.get("relation", "")
+        directed = e.get("directed", True)
+        other_id = dst if src == nid else src
+        other_lbl = node_map.get(other_id, {}).get("label", other_id)
+        if not directed:
+            arrow = "↔"
+        elif src == nid:
+            arrow = "→"
+        else:
+            arrow = "←"
+        rel_part = f"（{rel}）" if (rel and lang != "en") else (f" ({rel})" if rel else "")
+        out.append(f"{arrow} {other_lbl}{rel_part}")
+    return out
+
+
+def _synthesize_contextual_prompt(
+    nid: str,
+    node: Dict[str, Any],
+    node_map: Dict[str, Dict[str, Any]],
+    edges: List[Dict[str, Any]],
+    ctx: Dict[str, Any],
+    lang: str,
+) -> str:
+    """Synthesize a graph-grounded follow-up question from actual incident edges and lane context."""
+    lbl = node["label"]
+    incident: List[Tuple[str, str, bool, bool]] = []
+    for e in edges:
+        src, dst = e.get("source", ""), e.get("target", "")
+        if src == nid and dst in node_map:
+            incident.append((node_map[dst]["label"], e.get("relation", ""), e.get("directed", True), True))
+        elif dst == nid and src in node_map:
+            incident.append((node_map[src]["label"], e.get("relation", ""), e.get("directed", True), False))
+
+    lane_title = ctx.get("lane_title", "")
+    if lang == "en":
+        if lane_title and incident:
+            nbr, rel, _, _ = incident[0]
+            rel_s = f" ({rel} with “{nbr}”)" if rel else f" (linked to “{nbr}”)"
+            return f"In path “{lane_title}”, unpack “{lbl}”{rel_s}: what are its mechanism, preconditions, and failure boundaries?"
+        if incident:
+            nbr, rel, _, _ = incident[0]
+            rel_s = f" via “{rel}”" if rel else ""
+            return f"Starting from the link between “{lbl}” and “{nbr}”{rel_s}, explain how “{lbl}” works and where it breaks down."
+        return f"Unpack the core mechanism, key assumptions, and concrete counterexamples of “{lbl}”."
+
+    if lane_title and incident:
+        nbr, rel, _, _ = incident[0]
+        rel_s = f"（与「{nbr}」：{rel}）" if rel else f"（关联「{nbr}」）"
+        return f"沿着「{lane_title}」展开「{lbl}」{rel_s}：它的具体机理、成立前提与失效边界是什么？"
+    if incident:
+        nbr, rel, _, _ = incident[0]
+        rel_s = f"「{rel}」" if rel else "关联"
+        return f"结合「{lbl}」与「{nbr}」的{rel_s}关系，具体展开「{lbl}」的作用机制与适用条件。"
+    return f"围绕核心概念「{lbl}」，进一步拆解其关键机理、隐含前提与典型边界反例。"
+
+
 HTML_CSS = f"""
 :root{{--onaccent:{THEME_PALETTES['light']['onac']};--paper:{THEME_PALETTES['light']['paper']};--card:{THEME_PALETTES['light']['card']};--ink:{THEME_PALETTES['light']['ink']};--muted:{THEME_PALETTES['light']['muted']};--line:{THEME_PALETTES['light']['line']};--accent:{THEME_PALETTES['light']['c0']};--clo:{THEME_PALETTES['light']['clo']};--warn:{THEME_PALETTES['light']['warn']}}}
 @media (prefers-color-scheme:dark){{:root{{--onaccent:{THEME_PALETTES['dark']['onac']};--paper:{THEME_PALETTES['dark']['paper']};--card:{THEME_PALETTES['dark']['card']};--ink:{THEME_PALETTES['dark']['ink']};--muted:{THEME_PALETTES['dark']['muted']};--line:{THEME_PALETTES['dark']['line']};--accent:{THEME_PALETTES['dark']['c0']};--clo:{THEME_PALETTES['dark']['clo']};--warn:{THEME_PALETTES['dark']['warn']}}}}}
-*{{box-sizing:border-box}}
+*{{box-sizing:border-box}}[hidden]{{display:none!important}}
 html,body{{margin:0;background:var(--paper);color:var(--ink)}}
 body{{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}}
 .page{{margin:0 auto;padding:22px 20px 32px}}
@@ -1851,8 +2839,18 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .seg label:hover{{color:var(--accent)}}
 .vr:focus-visible ~ .top .seg{{outline:2px solid var(--accent)}}
 .stage{{margin:0 auto}}.view{{margin:0 auto}}
-.more-nodes{{margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px}}
-.more-nodes summary{{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink)}}
+.src-fig{{margin:0 auto 14px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:18px;display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(220px,1fr);gap:16px;align-items:center}}
+.src-fig.no-pins{{grid-template-columns:1fr}}
+.src-fig img{{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0 auto;border-radius:10px;border:1px solid var(--line)}}
+.src-fig figcaption{{font-size:12.5px;color:var(--muted)}}
+.src-fig-title{{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);margin-bottom:8px}}
+.fig-pins{{display:flex;flex-wrap:wrap;gap:6px}}
+.fig-pin{{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:12px;cursor:pointer}}
+.fig-pin:hover,.fig-pin:focus-visible{{border-color:var(--accent);outline:none}}
+.fig-pin span{{color:var(--muted);font-size:11px}}
+@media (max-width:780px){{.src-fig{{grid-template-columns:1fr}}}}
+.more-nodes,.all-nodes{{margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px}}
+.more-nodes summary,.all-nodes > summary{{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink)}}
 .more-list{{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}}
 .more-item{{width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:transparent;color:inherit;font:inherit;cursor:pointer}}
 .more-item:hover,.more-item:focus-visible{{border-color:var(--accent);outline:none}}
@@ -1860,6 +2858,15 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .more-meta{{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}}
 .more-sum{{display:block;font-size:12.5px;color:var(--muted);margin-top:4px}}
 .more-warn{{display:inline-block;margin-top:4px;font-size:11px;font-weight:700;color:var(--warn)}}
+.nd-grid{{margin-top:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}}
+.nd-card{{border:1px solid var(--line);border-radius:12px;padding:9px 12px;background:var(--paper)}}
+.nd-card:target{{border-color:var(--clo);box-shadow:0 0 0 2px var(--clo)}}
+.nd-card > summary{{cursor:pointer;font-size:13.5px;font-weight:650;color:var(--ink)}}
+.nd-role{{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;color:var(--muted)}}
+.nd-body{{margin-top:6px;font-size:12.5px;color:var(--ink)}}
+.nd-body p{{margin:4px 0}}
+.nd-meta{{color:var(--muted);font-size:11.5px}}
+.nd-q{{margin-top:6px;padding:5px 8px;border:1px dashed var(--line);border-radius:8px;font-size:11.5px;color:var(--muted);user-select:all}}
 .lower{{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin:16px auto 0;align-items:start}}
 @media (max-width:820px){{.lower{{grid-template-columns:1fr}}}}
 .panel{{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}}
@@ -1867,7 +2874,9 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .d-kicker{{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:.04em}}
 .d-title{{margin:2px 0 0;font-size:19px;line-height:1.3;font-weight:700}}
 .d-en{{color:var(--muted);font-size:13px;margin-top:1px}}
+.d-src{{display:inline-block;margin-top:6px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted);font-weight:600}}
 .d-sum{{margin:10px 0 0;font-size:14.5px}}
+.d-detail{{margin:8px 0 0;font-size:13.5px;color:var(--muted)}}
 .d-note{{margin:10px 0 0;padding:9px 12px;border-radius:10px;font-size:13px;background:rgba(109,40,217,.07);border:1px solid rgba(109,40,217,.25)}}
 .d-warn{{margin:10px 0 0;padding:9px 12px;border-radius:10px;font-size:13px;color:var(--warn);background:rgba(154,65,8,.12);border:1px solid rgba(154,65,8,.35)}}
 .d-ask{{display:flex;gap:8px;margin-top:14px}}
@@ -1883,9 +2892,15 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .hop em{{font-style:normal;font-size:11px;font-weight:700;color:var(--onaccent);background:var(--accent);padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}}
 .hop.on{{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}}
 @media (max-width:760px){{.stage{{overflow-x:auto}}.stage svg{{min-width:860px}}}}
-.compact .top{{display:none}}.compact .page{{padding:0}}.compact .lower{{margin-top:8px}}.compact .hint{{display:none}}
+.compact .top-title{{display:none}}.compact .top.no-seg{{display:none}}.compact .top{{justify-content:flex-end;margin-bottom:8px}}
+.compact .page{{padding:0}}.compact .lower{{margin-top:8px}}.compact .hint{{display:none}}
 .compact .panel{{padding:12px 14px}}.compact .d-sum{{font-size:13px}}
 """.strip()
+
+
+def _safe_script_json(obj: Any) -> str:
+    """Serialize JSON safely for inline HTML <script> embedding, escaping '<' as '\\u003c'."""
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c")
 
 
 def render_html(
@@ -1893,12 +2908,14 @@ def render_html(
     views: List[Dict[str, Any]],
     compact: bool = False,
     default_key: Optional[str] = None,
+    figure_src: Optional[str] = None,
 ) -> str:
-    """Self-contained page: static SVG + full-node DATA + server-rendered detail/next-step/overflow panels."""
+    """Self-contained page: static SVG + full-node DATA + server-rendered detail/next-step/all-node panels."""
     lang = data.get("language", "zh")
     T = I18N.get(lang, I18N["zh"])
     esc = html_lib.escape
     node_map = {n["id"]: n for n in data["nodes"]}
+    edges = data.get("edges", [])
     is_terminal = data.get("terminal") is True
     hops = [] if is_terminal else [h for h in data.get("next_hops", []) if h.get("node_id") in node_map]
     hop_q = {h["node_id"]: h["question"] for h in hops}
@@ -1906,7 +2923,6 @@ def render_html(
     dview = next((v for v in views if v["key"] == default_key), views[0])
     meta = dview["meta"]
 
-    # Collect ctx from visible views, then fallback to overflow metadata and full node list.
     ctx_all: Dict[str, Dict[str, Any]] = {}
     ov_all: Dict[str, Dict[str, Any]] = {}
     for view in reversed([dview] + [v for v in views if v is not dview]):
@@ -1917,21 +2933,26 @@ def render_html(
     payload: Dict[str, Any] = {}
     for n in data["nodes"]:
         nid = n["id"]
-        default_q = (f"Continue with “{n['label']}”: explain how it works and when it applies."
-                     if lang == "en" else f"继续了解「{n['label']}」的原理与适用条件。")
+        n_ctx = ctx_all.get(nid, {})
+        synth_q = _synthesize_contextual_prompt(nid, n, node_map, edges, n_ctx, lang)
         if nid in ctx_all:
-            kicker = _html_ctx_label(T, ctx_all[nid])
+            kicker = _html_ctx_label(T, n_ctx)
         elif nid in ov_all:
             ov = ov_all[nid]
             kicker = f"{ov['group']} · {T['from'].format(x=ov['from_label'])}" if ov.get("group") else T["other_nodes"]
         else:
             kicker = T["other_nodes"]
         payload[nid] = {
-            "label": n["label"], "english": n.get("english", ""), "summary": n["summary"],
-            "analogy": n.get("analogy", ""), "limit": n.get("analogy_limit", ""),
+            "label": n["label"],
+            "english": n.get("english", ""),
+            "summary": n["summary"],
+            "detail": n.get("detail", ""),
+            "analogy": n.get("analogy", ""),
+            "limit": n.get("analogy_limit", ""),
             "kicker": kicker,
-            "unverified": n.get("unverified_claims", []), "source_ref": n.get("source_ref", ""),
-            "prompt": hop_q.get(nid, default_q),
+            "unverified": n.get("unverified_claims", []),
+            "source_ref": n.get("source_ref", ""),
+            "prompt": hop_q.get(nid, synth_q),
         }
 
     anchor = payload[meta["anchor_id"]]
@@ -1942,32 +2963,46 @@ def render_html(
         "copy": "复制追问" if lang != "en" else "Copy question",
         "done": "已复制" if lang != "en" else "Copied",
         "next": "接下来想了解哪个" if lang != "en" else "WHAT TO EXPLORE NEXT",
-        "hint": "点击图中任意卡片查看详情，再复制追问发给助手即可继续。" if lang != "en"
+        "hint": "点击图中任意卡片查看详情，再复制追问发给助手即可继续。"
+        if lang != "en"
         else "Click any card for details, then copy the follow-up question to your assistant.",
         "rec": "推荐" if lang != "en" else "Top pick",
         "warn": "待核验" if lang != "en" else "Unverified",
         "detail": "详情" if lang != "en" else "DETAILS",
-        "analogy": T["analogy"], "limit": T["limit"],
+        "analogy": T["analogy"],
+        "limit": T["limit"],
+        "src_loc": T["src_loc"],
+        "fig_hdr": "原图对照与锚点（点击定位节点）" if lang != "en" else "Source Figure & Anchors (click to locate node)",
         "more_hdr": "其余 {n} 个折叠节点（点击展开阅读）" if lang != "en" else "More folded nodes ({n} — click to expand)",
+        "ask_lbl": "追问" if lang != "en" else "Follow-up",
     }
 
     def detail_html(p: Dict[str, Any]) -> str:
-        parts = [f'<div class="d-kicker" id="d-kicker">{esc(p["kicker"])}</div>',
-                 f'<h2 class="d-title" id="d-title">{esc(p["label"])}</h2>',
-                 f'<div class="d-en" id="d-en">{esc(p["english"])}</div>',
-                 f'<p class="d-sum" id="d-sum">{esc(p["summary"])}</p>']
+        src_txt = f'{esc(L["src_loc"])}：{esc(p["source_ref"])}' if (p["source_ref"] and lang != "en") else (
+            f'{esc(L["src_loc"])}: {esc(p["source_ref"])}' if p["source_ref"] else ""
+        )
+        parts = [
+            f'<div class="d-kicker" id="d-kicker">{esc(p["kicker"])}</div>',
+            f'<h2 class="d-title" id="d-title">{esc(p["label"])}</h2>',
+            f'<div class="d-en" id="d-en"{"" if p["english"] else " hidden"}>{esc(p["english"])}</div>',
+            f'<div class="d-src" id="d-src"{"" if src_txt else " hidden"}>{src_txt}</div>',
+            f'<p class="d-sum" id="d-sum">{esc(p["summary"])}</p>',
+            f'<p class="d-detail" id="d-detail"{"" if p["detail"] else " hidden"}>{esc(p["detail"])}</p>',
+        ]
         note = ""
         if p["analogy"]:
             note = f'{esc(L["analogy"])}：{esc(p["analogy"])}' if lang != "en" else f'{esc(L["analogy"])}: {esc(p["analogy"])}'
             if p["limit"]:
-                note += (f'（{esc(L["limit"])}：{esc(p["limit"])}）' if lang != "en" else f' ({esc(L["limit"])}: {esc(p["limit"])})')
+                note += f'（{esc(L["limit"])}：{esc(p["limit"])}）' if lang != "en" else f' ({esc(L["limit"])}: {esc(p["limit"])})'
         parts.append(f'<div class="d-note" id="d-note"{"" if note else " hidden"}>{note}</div>')
         warn = ""
         if p["unverified"]:
             warn = f'[{esc(L["warn"])}] ' + esc("; ".join(p["unverified"]))
         parts.append(f'<div class="d-warn" id="d-warn"{"" if warn else " hidden"}>{warn}</div>')
-        parts.append(f'<div class="d-ask"><input id="d-q" type="text" readonly value="{esc(p["prompt"])}" aria-label="{esc(L["copy"])}"/>'
-                     f'<button class="btn" id="d-copy" type="button">{esc(L["copy"])}</button></div>')
+        parts.append(
+            f'<div class="d-ask"><input id="d-q" type="text" readonly value="{esc(p["prompt"])}" aria-label="{esc(L["copy"])}"/>'
+            f'<button class="btn" id="d-copy" type="button">{esc(L["copy"])}</button></div>'
+        )
         return "".join(parts)
 
     hop_html = ""
@@ -1975,8 +3010,10 @@ def render_html(
         items = []
         for h in hops:
             rec = f'<em>{esc(L["rec"])}</em>' if h.get("recommended") else ""
-            items.append(f'<li><button class="hop" type="button" data-node="{esc(h["node_id"])}">'
-                         f'<b>{esc(h["title"])}{rec}</b><span>{esc(h["question"])}</span></button></li>')
+            items.append(
+                f'<li><button class="hop" type="button" data-node="{esc(h["node_id"])}">'
+                f'<b>{esc(h["title"])}{rec}</b><span>{esc(h["question"])}</span></button></li>'
+            )
         hop_html = f'<aside class="panel"><h3>{esc(L["next"])}</h3><ul class="hops">{"".join(items)}</ul></aside>'
 
     def overflow_html(ov_list: List[Dict[str, Any]], max_w: int) -> str:
@@ -1984,14 +3021,19 @@ def render_html(
             return ""
         cards_h = []
         for ov in ov_list:
-            wbadge = f'<span class="more-warn">[{esc(L["warn"])}] {"; ".join(esc(c) for c in ov["unverified"])}</span>' if ov.get("unverified") else ""
-            meta_txt = f"{ov['group']} · {T['from'].format(x=ov['from_label'])}" if ov.get("group") else ""
+            wbadge = (
+                f'<span class="more-warn">[{esc(L["warn"])}] {"; ".join(esc(c) for c in ov["unverified"])}</span>'
+                if ov.get("unverified")
+                else ""
+            )
+            src_part = f" · {L['src_loc']}: {ov['source_ref']}" if ov.get("source_ref") else ""
+            meta_txt = (f"{ov['group']} · {T['from'].format(x=ov['from_label'])}" if ov.get("group") else "") + src_part
             cards_h.append(
                 f'<li><button class="more-item" type="button" data-node="{esc(ov["id"])}">'
                 f'<b>{esc(ov["label"])}</b>'
                 f'<span class="more-meta">{esc(meta_txt)}</span>'
                 f'<span class="more-sum">{esc(ov["summary"])}</span>'
-                f'{wbadge}</button></li>'
+                f"{wbadge}</button></li>"
             )
         return (
             f'<details class="more-nodes" style="max-width:{max_w}px">'
@@ -1999,28 +3041,94 @@ def render_html(
             f'<ul class="more-list">{"".join(cards_h)}</ul></details>'
         )
 
-    # View switcher: pure-CSS radio tabs (no script, no navigation) so it works inside sandboxed previews.
+    def all_nodes_directory_html(max_w: int) -> str:
+        cards = []
+        for n in data["nodes"]:
+            nid = n["id"]
+            p = payload[nid]
+            rels = _node_edge_summaries(nid, node_map, edges, lang)
+            body_parts = []
+            if p["english"] and p["english"] != p["label"]:
+                body_parts.append(f'<p class="nd-meta">{esc(p["english"])}</p>')
+            if p["source_ref"]:
+                body_parts.append(f'<p class="nd-meta">{esc(L["src_loc"])}：{esc(p["source_ref"])}</p>')
+            body_parts.append(f'<p>{esc(p["summary"])}</p>')
+            if p["detail"]:
+                body_parts.append(f'<p class="nd-meta">{esc(p["detail"])}</p>')
+            if rels:
+                body_parts.append(f'<p class="nd-meta">{esc(T["relations"])}：{esc(" ； ".join(rels))}</p>')
+            if p["analogy"]:
+                ana_s = p["analogy"] + (f'（{L["limit"]}：{p["limit"]}）' if p["limit"] else "")
+                body_parts.append(f'<p class="nd-meta">{esc(L["analogy"])}：{esc(ana_s)}</p>')
+            if p["unverified"]:
+                body_parts.append(f'<p class="more-warn">[{esc(L["warn"])}] {esc("; ".join(p["unverified"]))}</p>')
+            body_parts.append(f'<div class="nd-q">{esc(L["ask_lbl"])}：{esc(p["prompt"])}</div>')
+            cards.append(
+                f'<details id="nd-{esc(nid)}" class="nd-card" open>'
+                f'<summary>{esc(p["label"])}<span class="nd-role">{esc(p["kicker"])}</span></summary>'
+                f'<div class="nd-body">{"".join(body_parts)}</div></details>'
+            )
+        return (
+            f'<details class="all-nodes" style="max-width:{max_w}px">'
+            f'<summary>{esc(T["all_nodes"].format(n=len(data["nodes"])))}</summary>'
+            f'<div class="nd-grid">{"".join(cards)}</div></details>'
+        )
+
+    cw = max(v["meta"]["canvas_w"] for v in views)
+    fig_block = ""
+    if figure_src:
+        fig_nodes = [n for n in data["nodes"] if n.get("source") == "figure" or n.get("source_ref")]
+        pins_html = ""
+        if fig_nodes:
+            pins = []
+            for fn in fig_nodes:
+                sref = f'<span>{esc(fn["source_ref"])}</span>' if fn.get("source_ref") else ""
+                pins.append(
+                    f'<a class="fig-pin" href="#nd-{esc(fn["id"])}" data-node="{esc(fn["id"])}">'
+                    f'<b>{esc(fn["label"])}</b>{sref}</a>'
+                )
+            pins_html = f'<figcaption><div class="src-fig-title">{esc(L["fig_hdr"])}</div><div class="fig-pins">{"".join(pins)}</div></figcaption>'
+        fig_cls = "src-fig" if pins_html else "src-fig no-pins"
+        fig_block = (
+            f'<figure class="{fig_cls}" style="max-width:{cw}px">'
+            f'<img src="{esc(figure_src)}" alt="{esc(title_txt)}" />{pins_html}</figure>\n'
+        )
+
     link_html = ""
     radios = ""
-    stage_html = ""
+    stage_html = fig_block
+    inline_style_tag = f"<style>{SVG_STYLE}</style>\n"
     if len(views) > 1:
         radios = "".join(
-            f'<input class="vr" type="radio" name="bgt-view" id="vr-{v["key"]}"{" checked" if v is dview else ""}>' for v in views)
-        link_html = '<div class="seg" role="tablist">' + "".join(
-            f'<label for="vr-{v["key"]}" role="tab">{esc(v["label"])}</label>' for v in views) + "</div>"
+            f'<input class="vr" type="radio" name="bgt-view" id="vr-{v["key"]}"{" checked" if v is dview else ""}>'
+            for v in views
+        )
+        link_html = (
+            '<div class="seg" role="tablist">'
+            + "".join(f'<label for="vr-{v["key"]}" role="tab">{esc(v["label"])}</label>' for v in views)
+            + "</div>"
+        )
     for v in views:
         ov_block = overflow_html(v["meta"].get("overflow_nodes", []), v["meta"]["canvas_w"])
-        stage_html += f'<div class="view view-{v["key"]}" style="max-width:{v["meta"]["canvas_w"]}px">\n{v["svg"]}\n{ov_block}\n</div>\n'
-    seg_css = "".join(
-        f'#vr-{v["key"]}:checked ~ .stage .view:not(.view-{v["key"]}){{display:none}}'
-        f'#vr-{v["key"]}:checked ~ .top .seg label[for="vr-{v["key"]}"]{{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}}'
-        for v in views) if len(views) > 1 else ""
+        dedup_svg = v["svg"].replace(inline_style_tag, "", 1)
+        stage_html += f'<div class="view view-{v["key"]}" style="max-width:{v["meta"]["canvas_w"]}px">\n{dedup_svg}\n{ov_block}\n</div>\n'
+    stage_html += all_nodes_directory_html(cw) + "\n"
 
-    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    seg_css = (
+        "".join(
+            f'#vr-{v["key"]}:checked ~ .stage .view:not(.view-{v["key"]}){{display:none}}'
+            f'#vr-{v["key"]}:checked ~ .top .seg label[for="vr-{v["key"]}"]{{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}}'
+            for v in views
+        )
+        if len(views) > 1
+        else ""
+    )
+
+    safe_json = _safe_script_json(payload)
     q_line = data.get("question", "")
     q_html = f'<p class="q">{esc(q_line)}</p>' if q_line and rnd == 1 else ""
     body_cls = "compact" if compact else ""
-    cw = max(v["meta"]["canvas_w"] for v in views)
+    top_cls = "top" if link_html else "top no-seg"
     lower_cls = "lower" if hop_html else "lower lower-single"
 
     return f"""<!DOCTYPE html>
@@ -2032,6 +3140,7 @@ def render_html(
 <title>{esc(title_txt)}</title>
 <style>
 {HTML_CSS}
+{SVG_STYLE}
 .lower-single{{grid-template-columns:1fr}}
 {seg_css}
 </style>
@@ -2039,8 +3148,8 @@ def render_html(
 <body class="{body_cls}">
 <div class="page" style="max-width:{cw + 40}px">
   {radios}
-  <header class="top" style="max-width:{cw}px">
-    <div><div class="kicker">{esc(L["kicker"])}</div><h1>{esc(title_txt)}</h1>{q_html}</div>
+  <header class="{top_cls}" style="max-width:{cw}px">
+    <div class="top-title"><div class="kicker">{esc(L["kicker"])}</div><h1>{esc(title_txt)}</h1>{q_html}</div>
     {link_html}
   </header>
   <main class="stage" style="max-width:{cw}px">
@@ -2053,13 +3162,16 @@ def render_html(
 <script>
 (function () {{
   var DATA = {safe_json};
+  var nodeLinks = [].slice.call(document.querySelectorAll('.bgt .node-a'));
   var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
-  var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail, .bgt .edge-pill'));
+  var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail[data-from], .bgt .edge-pill'));
   var clos = [].slice.call(document.querySelectorAll('.bgt .clo-row'));
-  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item'));
-  var copyLabel = {json.dumps(L["copy"], ensure_ascii=False)}, doneLabel = {json.dumps(L["done"], ensure_ascii=False)};
+  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item, .fig-pin'));
+  var copyLabel = {_safe_script_json(L["copy"])}, doneLabel = {_safe_script_json(L["done"])};
+  var srcPrefix = {_safe_script_json(L["src_loc"] + ("：" if lang != "en" else ": "))};
   function $(id) {{ return document.getElementById(id); }}
-  function setText(id, v) {{ var e = $(id); e.textContent = v || ''; e.hidden = !v; }}
+  function setText(id, v) {{ var e = $(id); if (!e) return; e.textContent = v || ''; e.hidden = !v; }}
+  if (location.hash === '#overview' && $('vr-overview')) {{ $('vr-overview').checked = true; }}
   function clearSel() {{
     nodes.forEach(function (n) {{ n.classList.remove('is-sel', 'is-dim'); }});
     lines.forEach(function (l) {{ l.classList.remove('is-dim'); }});
@@ -2085,19 +3197,26 @@ def render_html(
       n.classList.toggle('is-dim', !rel[k]);
     }});
     hopBtns.forEach(function (b) {{ b.classList.toggle('on', b.getAttribute('data-node') === id); }});
-    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english); setText('d-sum', p.summary);
+    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english);
+    setText('d-src', p.source_ref ? (srcPrefix + p.source_ref) : '');
+    setText('d-sum', p.summary); setText('d-detail', p.detail);
     var note = ''; if (p.analogy) {{ note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }}
-    setText('d-note', note ? ({json.dumps(L["analogy"], ensure_ascii=False)} + ': ' + note) : '');
-    setText('d-warn', p.unverified.length ? ('[' + {json.dumps(L["warn"], ensure_ascii=False)} + '] ' + p.unverified.join('; ')) : '');
+    setText('d-note', note ? ({_safe_script_json(L["analogy"])} + ': ' + note) : '');
+    setText('d-warn', p.unverified.length ? ('[' + {_safe_script_json(L["warn"])} + '] ' + p.unverified.join('; ')) : '');
     $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
   }}
+  nodeLinks.forEach(function (a) {{
+    a.addEventListener('click', function (e) {{ e.preventDefault(); }});
+  }});
   nodes.forEach(function (n) {{
-    n.addEventListener('click', function (e) {{ e.stopPropagation(); select(n.getAttribute('data-id')); }});
+    n.addEventListener('click', function (e) {{ e.preventDefault(); e.stopPropagation(); select(n.getAttribute('data-id')); }});
     n.addEventListener('keydown', function (e) {{
       if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); select(n.getAttribute('data-id')); }}
     }});
   }});
-  hopBtns.forEach(function (b) {{ b.addEventListener('click', function () {{ select(b.getAttribute('data-node')); }}); }});
+  hopBtns.forEach(function (b) {{
+    b.addEventListener('click', function (e) {{ e.preventDefault(); select(b.getAttribute('data-node')); }});
+  }});
   document.addEventListener('keydown', function (e) {{ if (e.key === 'Escape') clearSel(); }});
   $('d-copy').addEventListener('click', function () {{
     var q = $('d-q'), btn = $('d-copy');
@@ -2115,6 +3234,11 @@ def render_html(
 """
 
 
+def _fmt_node_outline_label(node: Dict[str, Any]) -> str:
+    sref = str(node.get("source_ref") or "").strip()
+    return f"{node['label']} @{sref}" if sref else node["label"]
+
+
 def render_ascii_outline(data: Dict[str, Any], focus_override: Optional[str] = None, overview: bool = False) -> str:
     """Plain-text outline that stays aligned in any terminal (ASCII markers only)."""
     lang = data.get("language", "zh")
@@ -2128,32 +3252,54 @@ def render_ascii_outline(data: Dict[str, Any], focus_override: Optional[str] = N
     if len(breadcrumbs) > 1:
         lines.append(f"{T['crumb']}: " + " > ".join(c["label"] for c in breadcrumbs))
     head = T["focus"] if (int(data.get("round", 1)) > 1 and anchor_id != data.get("root_id")) else T["core"]
-    lines.append(f"* [{head}] {node_map[anchor_id]['label']}")
+    lines.append(f"* [{head}] {_fmt_node_outline_label(node_map[anchor_id])}")
 
     related = left_bfs + right_bfs
     if related:
         lines.append(f"  |-- [{T['related']}]")
         for bid in related:
-            rel, directed, forward = bfs_rel.get(bid, ("", True, True))
-            arrow = "<->" if not directed else ("->" if forward else "<-")
-            rel_s = f"({rel}) " if rel else ""
-            lines.append(f"  |     {arrow} {rel_s}{node_map[bid]['label']}")
+            rel, directed, forward, found = _resolve_edge(edges, anchor_id, bid)
+            lbl = _fmt_node_outline_label(node_map[bid])
+            if not found:
+                r_fb, d_fb, f_fb = bfs_rel.get(bid, ("", True, True))
+                if not d_fb:
+                    conn = f"[-- {r_fb} --]" if r_fb else "--"
+                elif f_fb:
+                    conn = f"-> ({r_fb})" if r_fb else "->"
+                else:
+                    conn = f"[<- {r_fb} --]" if r_fb else "<-"
+            elif not directed:
+                conn = f"[-- {rel} --]" if rel else "--"
+            elif forward:
+                conn = f"-> ({rel})" if rel else "->"
+            else:
+                conn = f"[<- {rel} --]" if rel else "<-"
+            lines.append(f"  |     {conn} {lbl}")
 
     for li, ln in enumerate(lanes, 1):
         title = _strip_path_prefix(ln.get("title", ""))
         lines.append(f"  |-- [{T['path_n'].format(n=li)}] {title}".rstrip())
         prev_id = ln.get("anchor_id") or anchor_id
         for di, nid in enumerate(ln.get("node_ids", []), 1):
-            rel, directed, _fw = _edge_between(edges, prev_id, nid)
-            arrow = "<->" if not directed else "->"
-            rel_s = f"({rel}) " if (rel and di > 1) else ""
-            lines.append(f"  |     {di}. {arrow} {rel_s}{node_map[nid]['label']}")
-            prev_id = nid
+            rel, directed, forward, found = _resolve_edge(edges, prev_id, nid)
+            lbl = _fmt_node_outline_label(node_map[nid])
+            if not found:
+                conn = ".."
+            elif not directed:
+                conn = f"[-- {rel} --]" if rel else "--"
+            elif forward:
+                conn = f"-> ({rel})" if rel else "->"
+            else:
+                conn = f"[<- {rel} --]" if rel else "<-"
+            lines.append(f"  |     {di}. {conn} {lbl}")
+            if not ln.get("flat"):
+                prev_id = nid
 
     if overflow_nodes:
         lines.append(f"  |-- [{T['other_nodes']}] ({len(overflow_nodes)})")
         for ov in overflow_nodes:
-            lines.append(f"  |     - {ov['label']}")
+            sref = f" @{ov['source_ref']}" if ov.get("source_ref") else ""
+            lines.append(f"  |     - {ov['label']}{sref}")
 
     depth_cap = MAX_DEPTH_OVERVIEW if overview else MAX_DEPTH_FOCUS
     closures = visible_closures(data, anchor_id, bfs_ids, lanes, depth_cap)
@@ -2191,7 +3337,7 @@ def render_mermaid(data: Dict[str, Any], focus_override: Optional[str] = None, o
     for e in edges:
         if e["source"] in vis and e["target"] in vis:
             rel = m_lbl(e.get("relation", ""))
-            op = "<-->" if not e.get("directed", True) else "-->"
+            op = "---" if not e.get("directed", True) else "-->"
             if rel:
                 lines.append(f'    {m_id(e["source"])} {op}|"{rel}"| {m_id(e["target"])}')
             else:
@@ -2216,24 +3362,56 @@ def _prefix_ids(svg: str, p: str) -> str:
 
 
 def _render_artifacts_in_memory(
-    out_dir: Path, slug: str, suffix: str, graph: Dict[str, Any], args: argparse.Namespace
-) -> Tuple[List[Tuple[Path, str]], Path, Path, Dict[str, Any], Optional[Path], Optional[Dict[str, Any]], List[str], List[str]]:
+    out_dir: Path,
+    slug: str,
+    suffix: str,
+    graph: Dict[str, Any],
+    args: argparse.Namespace,
+    figure_src: Optional[str] = None,
+) -> Tuple[
+    List[Tuple[Path, str]],
+    Path,
+    Path,
+    Path,
+    Path,
+    Dict[str, Any],
+    Optional[Path],
+    Optional[Dict[str, Any]],
+    List[str],
+    List[str],
+]:
     """Build SVG/HTML documents in memory and check AABB collisions before touching disk."""
     lang = graph.get("language", "zh")
-    multi = int(graph.get("round", 1)) > 1
+    cur_round = int(graph.get("round", 1))
+    multi = cur_round > 1
     main_name, over_name = f"{slug}-traverse{suffix}", f"{slug}-overview{suffix}"
+    round_name = f"{slug}-r{cur_round}{suffix}"
+    emit_overview = bool(getattr(args, "emit_overview", False))
 
-    focus_svg, focus_meta = render_svg_and_layout(graph, compact=args.compact, focus_override=args.focus, overview=args.overview and not multi)
+    focus_svg, focus_meta = render_svg_and_layout(
+        graph, compact=args.compact, focus_override=args.focus, overview=args.overview and not multi
+    )
     geo_errors = list(focus_meta.get("geo_errors", []))
     geo_warnings = list(focus_meta.get("geo_warnings", []))
 
     if not multi:
-        html_doc = render_html(graph, [{"key": "focus", "label": "", "svg": focus_svg, "meta": focus_meta}], compact=args.compact)
+        html_doc = render_html(
+            graph,
+            [{"key": "focus", "label": "", "svg": focus_svg, "meta": focus_meta}],
+            compact=args.compact,
+            figure_src=figure_src,
+        )
+        svg_p = out_dir / f"{main_name}.svg"
+        html_p = out_dir / f"{main_name}.html"
+        r_svg_p = out_dir / f"{round_name}.svg"
+        r_html_p = out_dir / f"{round_name}.html"
         files = [
-            (out_dir / f"{main_name}.svg", focus_svg),
-            (out_dir / f"{main_name}.html", html_doc),
+            (svg_p, focus_svg),
+            (html_p, html_doc),
+            (r_svg_p, focus_svg),
+            (r_html_p, html_doc),
         ]
-        return files, out_dir / f"{main_name}.svg", out_dir / f"{main_name}.html", focus_meta, None, None, geo_errors, geo_warnings
+        return files, svg_p, html_p, r_svg_p, r_html_p, focus_meta, None, None, geo_errors, geo_warnings
 
     over_svg, over_meta = render_svg_and_layout(graph, compact=args.compact, focus_override=args.focus, overview=True)
     geo_errors.extend(f"[overview] {e}" for e in over_meta.get("geo_errors", []))
@@ -2244,39 +3422,83 @@ def _render_artifacts_in_memory(
         {"key": "overview", "label": "完整图谱" if lang != "en" else "Full map", "svg": _prefix_ids(over_svg, "o-"), "meta": over_meta},
     ]
     first = "overview" if args.overview else "focus"
+    main_html_doc = render_html(graph, views, compact=args.compact, default_key=first, figure_src=figure_src)
+    shown_svg_doc = over_svg if args.overview else focus_svg
+    shown_svg = out_dir / f"{(over_name if args.overview else main_name)}.svg"
+    main_html_p = out_dir / f"{main_name}.html"
+    r_svg_p = out_dir / f"{round_name}.svg"
+    r_html_p = out_dir / f"{round_name}.html"
+
     files = [
         (out_dir / f"{main_name}.svg", focus_svg),
         (out_dir / f"{over_name}.svg", over_svg),
-        (out_dir / f"{main_name}.html", render_html(graph, views, compact=args.compact, default_key=first)),
-        (out_dir / f"{over_name}.html", render_html(graph, views, compact=args.compact, default_key="overview")),
+        (main_html_p, main_html_doc),
+        (r_svg_p, shown_svg_doc),
+        (r_html_p, main_html_doc),
     ]
+    over_html_p: Optional[Path] = None
+    if emit_overview:
+        over_html_p = out_dir / f"{over_name}.html"
+        over_html_doc = render_html(graph, views, compact=args.compact, default_key="overview", figure_src=figure_src)
+        files.append((over_html_p, over_html_doc))
+
     shown_meta = over_meta if args.overview else focus_meta
-    shown_svg = out_dir / f"{(over_name if args.overview else main_name)}.svg"
-    return files, shown_svg, out_dir / f"{main_name}.html", shown_meta, out_dir / f"{over_name}.html", over_meta, geo_errors, geo_warnings
+    return files, shown_svg, main_html_p, r_svg_p, r_html_p, shown_meta, over_html_p, over_meta, geo_errors, geo_warnings
+
+
+def _parse_merge_handle(merge_arg: str) -> Tuple[str, Optional[str], Optional[int]]:
+    """Parse optional '<target>@<graph_id>#r<round>' handle syntax."""
+    m = re.match(r"^(?P<target>.+)@(?P<gid>[^@#]+)#r(?P<rnd>\d+)$", merge_arg.strip())
+    if m:
+        return m.group("target"), m.group("gid"), int(m.group("rnd"))
+    return merge_arg.strip(), None, None
+
+
+def _list_available_handles(bucket_dirs: Sequence[Path]) -> List[str]:
+    handles: List[str] = []
+    seen_paths: set = set()
+    for b in bucket_dirs:
+        rb = b.resolve()
+        if not rb.is_dir():
+            continue
+        for gp in sorted(rb.glob("*/graph.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            rgp = gp.resolve()
+            if rgp in seen_paths:
+                continue
+            seen_paths.add(rgp)
+            try:
+                g = json.loads(rgp.read_text(encoding="utf-8"))
+                gid = g.get("graph_id") or safe_slug(g.get("slug") or g.get("root_id") or gp.parent.name)
+                rnd = int(g.get("round", 1))
+                handles.append(f"{rgp}@{gid}#r{rnd}")
+            except Exception:
+                continue
+    return handles[:10]
 
 
 def _resolve_merge_source(merge_arg: str, bucket_dirs: Sequence[Path]) -> Path:
+    target_arg, _, _ = _parse_merge_handle(merge_arg)
     seen: List[Path] = []
     for b in bucket_dirs:
         rb = b.resolve()
         if rb not in seen:
             seen.append(rb)
-    if merge_arg == "latest":
+    if target_arg == "latest":
         candidates = [b / "latest.json" for b in seen if (b / "latest.json").is_file()]
         if not candidates:
             raise FileNotFoundError(f"latest.json not found in {[str(b) for b in seen]}")
         candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         ptr = json.loads(candidates[0].read_text(encoding="utf-8"))
         return Path(ptr["graph_path"]).expanduser().resolve()
-    cand = Path(merge_arg).expanduser()
-    if cand.is_file() or any(sep in merge_arg for sep in ("/", "\\")) or merge_arg.endswith(".json"):
+    cand = Path(target_arg).expanduser()
+    if cand.is_file() or any(sep in target_arg for sep in ("/", "\\")) or target_arg.endswith(".json"):
         return cand.resolve()
-    if re.fullmatch(r"[a-zA-Z0-9_-]+", merge_arg):
-        slug_hits = [b / merge_arg / "graph.json" for b in seen if (b / merge_arg / "graph.json").is_file()]
+    if re.fullmatch(r"[a-zA-Z0-9_-]+", target_arg):
+        slug_hits = [b / target_arg / "graph.json" for b in seen if (b / target_arg / "graph.json").is_file()]
         if slug_hits:
             slug_hits.sort(key=lambda p: p.stat().st_mtime, reverse=True)
             return slug_hits[0].resolve()
-        return (seen[0] / merge_arg / "graph.json").resolve()
+        return (seen[0] / target_arg / "graph.json").resolve()
     raise ValueError(f"Invalid --merge target '{merge_arg}'.")
 
 
@@ -2304,9 +3526,12 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--clean-input", action="store_true", help="Remove input JSON if it is a regular file in temp dir.")
     parser.add_argument("--self-check", action="store_true", help="Run internal palette WCAG AA contrast check and exit.")
     parser.add_argument("--lint", action="store_true", help="Validate JSON schema and layout bounds without writing files.")
-    parser.add_argument("--merge", metavar="PREV_GRAPH", help="Merge delta into previous graph.json ('latest', path, or slug).")
+    parser.add_argument("--report", action="store_true", help="Validate, merge, render, write files, and emit full JSON report with outline.")
+    parser.add_argument("--merge", metavar="PREV_GRAPH", help="Merge delta into previous graph.json ('latest', merge_handle, path, or slug).")
     parser.add_argument("--out-graph", help="Output path for merged graph.json (default: next to previous graph, or out-dir/graph.json).")
     parser.add_argument("--out-dir", help="Directory to write .svg, .html, and graph.json.")
+    parser.add_argument("--emit-overview", action="store_true", help="Also emit a separate <slug>-overview.html file in round >= 2.")
+    parser.add_argument("--image", metavar="IMAGE_PATH", help="Optional local raster image (PNG/JPEG/WebP/GIF, <=2 MB) for figure mode.")
     parser.add_argument("--focus", help="Override focus_id when rendering.")
     parser.add_argument("--overview", action="store_true", help="Render the full accumulated map instead of the focus view.")
     parser.add_argument("--compact", action="store_true", help="Render a smaller variant for inline embedding.")
@@ -2331,10 +3556,21 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         else:
             in_path = Path(args.input_json).expanduser().resolve()
             raw_text = in_path.read_text(encoding="utf-8")
-        payload = json.loads(raw_text)
+        raw_payload = json.loads(raw_text)
     except Exception as exc:
         print(json.dumps({"ok": False, "errors": [f"Failed to read JSON: {exc}"]}, ensure_ascii=False), file=sys.stderr)
         return 2
+
+    img_bytes: Optional[bytes] = None
+    img_ext: Optional[str] = None
+    img_mime: Optional[str] = None
+    if args.image:
+        try:
+            img_bytes, img_ext, img_mime = validate_raster_image(Path(args.image).expanduser().resolve())
+        except ValueError as exc:
+            out_stream = sys.stdout if args.lint else sys.stderr
+            print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": []}, ensure_ascii=False, indent=2), file=out_stream)
+            return 4
 
     primary_bucket = cwd_bucket_dir(default_user_data_dir())
     fallback_bucket = cwd_bucket_dir(fallback_user_data_dir())
@@ -2347,8 +3583,10 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     candidate_buckets = [bucket_dir, fallback_bucket, primary_bucket]
     prev_path: Optional[Path] = None
     prev_data: Optional[Dict[str, Any]] = None
+    norm_warnings: List[str] = []
 
     if args.merge:
+        merge_target, handle_gid, handle_rnd = _parse_merge_handle(args.merge)
         try:
             prev_path = _resolve_merge_source(args.merge, candidate_buckets)
             prev_data = json.loads(prev_path.read_text(encoding="utf-8"))
@@ -2356,7 +3594,101 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps({"ok": False, "errors": [f"Failed to read previous graph ({args.merge}): {exc}"]}, ensure_ascii=False), file=sys.stderr)
             return 2
 
+        prev_gid = prev_data.get("graph_id") or safe_slug(prev_data.get("slug") or prev_data.get("root_id") or "subgraph")
+        prev_slug = safe_slug(prev_data.get("slug") or prev_data.get("root_id") or "subgraph")
+        prev_rnd = int(prev_data.get("round", 1))
+
+        if handle_gid is not None and handle_gid != prev_gid:
+            out_stream = sys.stdout if args.lint else sys.stderr
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "errors": [f"merge_handle graph_id mismatch: expected '{handle_gid}', found '{prev_gid}' in {prev_path}."],
+                        "warnings": [],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                file=out_stream,
+            )
+            return 4
+
+        # Guard --merge latest BEFORE normalize_payload fills graph_id from prev_data!
+        if merge_target == "latest" and isinstance(raw_payload, dict):
+            raw_gid = raw_payload.get("graph_id", "").strip() if _is_nonempty_str(raw_payload.get("graph_id")) else ""
+            raw_slug = safe_slug(raw_payload["slug"]) if _is_nonempty_str(raw_payload.get("slug")) else ""
+            avail = _list_available_handles(candidate_buckets)
+            if not raw_gid and not raw_slug:
+                out_stream = sys.stdout if args.lint else sys.stderr
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "errors": [
+                                f"--merge latest requires 'graph_id' or 'slug' in delta payload to prevent wrong-graph merge "
+                                f"(or pass an explicit merge_handle). Available graphs: {avail}"
+                            ],
+                            "warnings": [],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    file=out_stream,
+                )
+                return 4
+            if (raw_gid and raw_gid != prev_gid) or (raw_slug and raw_slug != prev_slug):
+                out_stream = sys.stdout if args.lint else sys.stderr
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "errors": [
+                                f"--merge latest target mismatch: latest is graph_id='{prev_gid}' (slug='{prev_slug}'), "
+                                f"but delta specifies graph_id='{raw_gid or '?'}' (slug='{raw_slug or '?'}'). "
+                                f"Available graphs: {avail}"
+                            ],
+                            "warnings": [],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    file=out_stream,
+                )
+                return 4
+
+        if handle_rnd is not None and handle_rnd != prev_rnd:
+            # Allow exact idempotent replay if delta_id was already applied; otherwise reject handle round mismatch.
+            tmp_norm = normalize_payload(raw_payload, prev_graph=prev_data) if isinstance(raw_payload, dict) else {}
+            d_id = tmp_norm.get("delta_id") if isinstance(tmp_norm, dict) else None
+            if not (d_id and d_id in prev_data.get("applied_deltas", [])):
+                out_stream = sys.stdout if args.lint else sys.stderr
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "errors": [
+                                f"merge_handle round mismatch: handle specifies #r{handle_rnd}, "
+                                f"but {prev_path} is at round {prev_rnd}."
+                            ],
+                            "warnings": [],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    file=out_stream,
+                )
+                return 4
+
+    try:
+        payload = normalize_payload(raw_payload, prev_graph=prev_data, warnings_out=norm_warnings)
+    except ValueError as exc:
+        out_stream = sys.stdout if args.lint else sys.stderr
+        print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": norm_warnings}, ensure_ascii=False, indent=2), file=out_stream)
+        return 4
+
     errors, warnings = lint_payload(payload, prev_data=prev_data)
+    warnings = norm_warnings + [w for w in warnings if w not in norm_warnings]
     if dir_warn:
         warnings.append(dir_warn)
     if errors:
@@ -2366,9 +3698,14 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.merge:
         assert prev_data is not None
-        graph = merge_delta(prev_data, payload)
+        try:
+            graph = merge_delta(prev_data, payload)
+        except ValueError as exc:
+            out_stream = sys.stdout if args.lint else sys.stderr
+            print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": warnings}, ensure_ascii=False, indent=2), file=out_stream)
+            return 4
         post_err, post_warn = lint_payload(graph)
-        warnings.extend(post_warn)
+        warnings.extend(w for w in post_warn if w not in warnings)
         if post_err:
             out_stream = sys.stdout if args.lint else sys.stderr
             print(json.dumps({"ok": False, "errors": post_err, "warnings": warnings}, ensure_ascii=False, indent=2), file=out_stream)
@@ -2383,6 +3720,13 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         graph = payload
 
     slug = safe_slug(graph.get("slug") or graph.get("root_id") or "subgraph")
+    graph["schema_version"] = SCHEMA_VERSION
+    if not _is_nonempty_str(graph.get("graph_id")):
+        graph["graph_id"] = slug
+    graph_id = graph["graph_id"]
+    graph.pop("add_lanes", None)
+    graph.pop("_auto_base_round", None)
+
     if args.out_dir:
         out_dir = Path(args.out_dir).expanduser().resolve()
     elif prev_path is not None:
@@ -2390,13 +3734,61 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     else:
         out_dir = bucket_dir / slug
 
+    # Attach or inherit figure image metadata (NEVER store base64 in graph.json).
+    figure_src: Optional[str] = None
+    inherited_fig_bytes: Optional[bytes] = None
+    if img_bytes is not None and img_ext is not None and img_mime is not None:
+        fig_filename = f"source_figure.{img_ext}"
+        graph["figure_file"] = fig_filename
+        graph["figure_mime"] = img_mime
+        if len(img_bytes) <= INLINE_IMAGE_MAX_BYTES:
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            figure_src = f"data:{img_mime};base64,{b64}"
+        else:
+            figure_src = fig_filename
+            warnings.append(
+                f"Source figure ({len(img_bytes)} B) exceeds 512 KB inline cap; linked as relative '{fig_filename}'."
+            )
+    elif _is_nonempty_str(graph.get("figure_file")):
+        fig_filename = graph["figure_file"]
+        fig_mime = graph.get("figure_mime") or "image/png"
+        cand_fig_paths = [out_dir / fig_filename]
+        if prev_path is not None:
+            cand_fig_paths.append(prev_path.parent / fig_filename)
+        for cfp in cand_fig_paths:
+            if cfp.is_file():
+                try:
+                    fbytes, _, detected_mime = validate_raster_image(cfp)
+                    fig_mime = detected_mime
+                    if out_dir / fig_filename != cfp:
+                        inherited_fig_bytes = fbytes
+                    if len(fbytes) <= INLINE_IMAGE_MAX_BYTES:
+                        b64 = base64.b64encode(fbytes).decode("ascii")
+                        figure_src = f"data:{fig_mime};base64,{b64}"
+                    else:
+                        figure_src = fig_filename
+                        warnings.append(
+                            f"Inherited figure ({len(fbytes)} B) exceeds 512 KB inline cap; linked as '{fig_filename}'."
+                        )
+                except ValueError as exc:
+                    warnings.append(f"Skipped invalid inherited figure '{cfp}': {exc}")
+                break
+
     graph_out = Path(args.out_graph).expanduser().resolve() if args.out_graph else (out_dir / "graph.json")
     suffix = "-compact" if args.compact else ""
 
-    # Render in memory & run geometric collision check BEFORE touching disk.
-    files_to_write, svg_path, html_path, meta, overview_html, over_meta, geo_err, geo_warn = _render_artifacts_in_memory(
-        out_dir, slug, suffix, graph, args
-    )
+    (
+        files_to_write,
+        svg_path,
+        html_path,
+        round_svg_path,
+        round_html_path,
+        meta,
+        overview_html,
+        over_meta,
+        geo_err,
+        geo_warn,
+    ) = _render_artifacts_in_memory(out_dir, slug, suffix, graph, args, figure_src=figure_src)
     warnings.extend(geo_warn)
     if geo_err:
         out_stream = sys.stdout if args.lint else sys.stderr
@@ -2407,21 +3799,16 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"ok": True, "errors": [], "warnings": warnings}, ensure_ascii=False, indent=2))
         return 0
 
-    if args.outline:
-        # Note: --outline / --mermaid still commit artifacts when invoked without --lint.
-        pass
-
     out_dir.mkdir(parents=True, exist_ok=True)
     lock_fh = None
     try:
         try:
-            import fcntl  # POSIX advisory lock to protect concurrent same-graph updates
+            import fcntl
             lock_fh = open(out_dir / ".lock", "w", encoding="utf-8")
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         except ImportError:
             pass
 
-        # Re-check round under lock to avoid lost updates on concurrent merges
         if args.merge and prev_path is not None and graph_out == prev_path and graph_out.exists():
             latest_prev = json.loads(graph_out.read_text(encoding="utf-8"))
             if int(latest_prev.get("round", 1)) != int(prev_data.get("round", 1)):  # type: ignore[union-attr]
@@ -2430,19 +3817,28 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
                     f"found round {latest_prev.get('round', 1)}."
                 )
 
+        if img_bytes is not None and graph.get("figure_file"):
+            _atomic_write_bytes(out_dir / graph["figure_file"], img_bytes)
+        elif inherited_fig_bytes is not None and graph.get("figure_file"):
+            _atomic_write_bytes(out_dir / graph["figure_file"], inherited_fig_bytes)
+
         graph_json_str = json.dumps(graph, ensure_ascii=False, indent=2)
         for fpath, content in files_to_write:
             _atomic_write_text(fpath, content)
         _atomic_write_text(graph_out, graph_json_str)
 
+        cur_round = int(graph.get("round", 1))
+        merge_handle = f"{graph_out}@{graph_id}#r{cur_round}"
         try:
             _atomic_write_text(
                 bucket_dir / "latest.json",
                 json.dumps(
                     {
                         "slug": slug,
+                        "graph_id": graph_id,
                         "graph_path": str(graph_out),
-                        "round": graph.get("round", 1),
+                        "merge_handle": merge_handle,
+                        "round": cur_round,
                         "focus_id": graph.get("focus_id", graph.get("root_id")),
                         "terminal": bool(graph.get("terminal", False)),
                         "next_hops": graph.get("next_hops", []),
@@ -2466,16 +3862,20 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         protected = [p for p, _ in files_to_write] + [graph_out]
         if prev_path is not None:
             protected.append(prev_path)
+        if graph.get("figure_file"):
+            protected.append(out_dir / graph["figure_file"])
         clean_warn = _safe_clean_input(in_path, protected)
         if clean_warn:
             warnings.append(clean_warn)
 
-    if args.outline:
-        print(render_ascii_outline(graph, focus_override=args.focus, overview=args.overview))
-        return 0
-    if args.mermaid:
-        print(render_mermaid(graph, focus_override=args.focus, overview=args.overview))
-        return 0
+    outline_str = render_ascii_outline(graph, focus_override=args.focus, overview=args.overview)
+    if not args.report:
+        if args.outline:
+            print(outline_str)
+            return 0
+        if args.mermaid:
+            print(render_mermaid(graph, focus_override=args.focus, overview=args.overview))
+            return 0
 
     def view_stats(m: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -2485,29 +3885,57 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
             "overflow_count": len(m.get("overflow_nodes", [])),
         }
 
+    cur_round = int(graph.get("round", 1))
+    merge_handle = f"{graph_out}@{graph_id}#r{cur_round}"
+    stats_obj: Dict[str, Any] = {
+        "total_nodes": len(graph.get("nodes", [])),
+        "total_edges": len(graph.get("edges", [])),
+        "focus": view_stats(meta),
+    }
+    if over_meta is not None:
+        stats_obj["overview"] = view_stats(over_meta)
+
     result: Dict[str, Any] = {
         "ok": True,
         "renderer_version": RENDERER_VERSION,
         "schema_version": graph.get("schema_version", SCHEMA_VERSION),
+        "graph_id": graph_id,
         "slug": slug,
-        "round": graph.get("round", 1),
+        "round": cur_round,
+        "mode": graph.get("mode", "concept"),
+        "root_id": graph["root_id"],
         "focus_id": meta["anchor_id"],
         "terminal": bool(graph.get("terminal", False)),
         "path": [c["label"] for c in meta["breadcrumbs"]],
         "new_node_ids": meta["new_node_ids"],
         "svg_path": str(svg_path),
         "html_path": str(html_path),
+        "round_svg_path": str(round_svg_path),
+        "round_html_path": str(round_html_path),
         "graph_path": str(graph_out),
+        "merge_handle": merge_handle,
         "canvas_w": meta["canvas_w"],
         "canvas_h": meta["canvas_h"],
         "focus": view_stats(meta),
-        "next_hops": [{"node_id": h["node_id"], "title": h["title"]} for h in graph.get("next_hops", [])],
+        "stats": stats_obj,
+        "next_hops": [
+            {
+                "node_id": h["node_id"],
+                "title": h["title"],
+                "question": h["question"],
+                **({"recommended": True} if h.get("recommended") else {}),
+            }
+            for h in graph.get("next_hops", [])
+        ],
+        "outline": outline_str,
         "warnings": warnings,
     }
     if over_meta is not None:
         result["overview"] = view_stats(over_meta)
-    if overview_html:
+    if overview_html is not None:
         result["overview_html_path"] = str(overview_html)
+    if graph.get("figure_file"):
+        result["figure_path"] = str(out_dir / graph["figure_file"])
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

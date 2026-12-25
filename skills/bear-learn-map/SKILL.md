@@ -5,7 +5,7 @@ description: >-
 license: MIT
 metadata:
   author: "熊言熊语"
-  version: "1.2.1"
+  version: "1.3.0"
 ---
 
 # 图遍历学习（知识地图）
@@ -22,54 +22,55 @@ metadata:
 ## 语言与用词
 
 - 回答、图上文字与用户语言一致；中文回答里关键术语首次出现时括号注明英文。
-- 对用户说话不要出现内部字段名（`bfs`、`lanes`、`delta` 等）。他们只看到：核心概念、相关概念、深入路径、第 N 步、回扣。
+- 对用户说话不要出现内部字段名（`bfs`、`lanes`、`delta`、`compact-1` 等）。他们只看到：核心概念、相关概念、深入路径、第 N 步、回扣。
 
 ## 第 1 轮
 
 1. **判断输入类型**
    - 概念 / 机制（`mode: "concept"`）：术语、原理、“X 与 Y 的关系”。
-   - 读图（`mode: "figure"`）：用户附了通路图、框图、流程图。先说清图例、坐标、单位、箭头方向和用户关注区域；每个节点必标 `source: "figure"`（图上有的）或 `"model"`（补充解释），看不清的图元先如实说明。
+   - 读图（`mode: "figure"`）：用户附了通路图、框图、流程图。先说清图例、坐标、单位、箭头方向和用户关注区域；每个节点必标 `source: "figure"`（图上有的）或 `"model"`（补充解释），`source: "figure"` 节点务必写 `source_ref`（如 `"右上角图例"`、`"图左求和点"`），看不清的图元如实说明。若用户原图有可读的本地位图路径（`PNG`/`JPEG`/`WebP`/`GIF`，`<= 2 MB`），调用脚本时加 `--image "<path>"` 将原图嵌入页面对照。
 2. **选规模**（一张图最多 20 个节点）：精简 ≤10（相关 3 + 路径 2 条）；**标准 ≤16（默认：相关 4 + 路径 3 条各 3 步）**；深入 ≤20（仅复杂机制或用户明确要求）。
-3. **写内容**（字段见 [references/subgraph-schema.md](references/subgraph-schema.md)）：
-   - 核心概念：规范名称、准确定义、适用条件，必要时 1 句类比并写明类比失效的边界。
-   - 相关概念 3–6 个：写清关系（前提、上位、特例、对照、应用、干扰…）。对照类关系设 `directed: false`。
-   - 深入路径 2–4 条，每条逐步展开到能直接回答原问题的依据（公式变量与单位、激励与约束、实验对照与偏倚等）。
+3. **写内容（优先使用精简格式 `compact-1`，详见 [references/subgraph-schema.md](references/subgraph-schema.md)）**：
+   - **卡片分层（避免点开只重复原话）**：每个节点 `summary` 写 1 句核心要点；对核心节点、定量/公式节点与 `next_hops` 目标节点（2–5 个关键节点，不必每个都写），补充可选 `detail`（推导步骤、带数小例子、反例或前提边界），点击展开和禁用脚本折叠区均会显示。
+   - 核心概念：规范名称、准确定义、适用条件，必要时 1 句类比并写明类比失效边界。
+   - 相关概念 3–6 个：写清关系（前提、上位、特例、对照、应用、干扰…）。对照类关系设双向 `dir: "<->"`（或 `directed: false`）。
+   - 深入路径 2–4 条，每条逐步展开到能直接回答原问题的依据；跨路径共用概念用 `{"use": "<id>", ...}` 复用，不重复建节点。
    - 回扣：路径能自然回到核心概念或在分支间交汇时才写，没有就留空，不凑。
-   - 用户带着具体问题来时，在正文给出有前提边界的直接回答。
-4. **核验标注与查证配额**：已有材料优先；联网查证单轮最多 **2 次**检索、总耗时不超过 **25 秒**，超时或未查到一手出处即停搜并继续出图。没在本次会话查证的具体数字、年份、临床指标、经验判断，正文行内标 `[模型知识·待核验]`（英文 `[Model knowledge, unverified]`），并写入该节点 `unverified_claims`；可推导的公式不用标。
-5. **生成（禁止在当前工作目录创建 `./graph.json` 或 `./delta.json`）**：优先用标准输入 `--stdin`（或临时文件 `/tmp/bgt-<slug>-r1.json` 配 `--clean-input`）：
+4. **科学准确性与核验纪律**：
+   - **公式与机制三件套（所有定量、复杂度与机理节点必查）**：
+     1. **口径与精确单位**：区分单步 vs 累计、投影 vs 注意力打分、二进制 `MiB/GiB`（1024 进制）vs 十进制 `MB/GB`（1000 进制）；
+     2. **成立前提**：显式写清隐含假设（如 `KV 头数 H_kv` 区别于查询头数、等长批次、因果全注意力、不共享前缀、相同等高距与比例尺）；
+     3. **失效边界**：说明何时不再成立（如长上下文读取历史 KV 触发显存带宽瓶颈、示意图不宜做精确量距）。
+   - **查证配额与待核验标注**：已有材料优先；联网查证单轮最多 **2 次**检索、总耗时不超过 **25 秒**，超时或未查到一手出处即停搜并继续出图。没在本次会话查证的具体数字、年份、基准、经验判断，正文行内标 `[模型知识·待核验]`（英文 `[Model knowledge, unverified]`），并写入该节点 `unverified`（完整版 `unverified_claims`）。
+5. **单次生成（禁止在当前工作目录创建 `./graph.json` 或 `./delta.json`）**：直接用 `--stdin --report` 一次完成校验、几何门禁、渲染与落盘（脚本先在内存校验全部规则与防重叠门禁，失败直接返回退出码 4 且不触碰磁盘，**无需再先跑一遍单独的 `--lint`**）：
    ```bash
-   python3 "<skill_dir>/scripts/render_subgraph.py" --stdin --lint <<'JSON'
-   ...
-   JSON
-   python3 "<skill_dir>/scripts/render_subgraph.py" --stdin [--out-dir DIR] --outline <<'JSON'
+   python3 -B "<skill_dir>/scripts/render_subgraph.py" --stdin --report [--image "/abs/path/fig.png"] [--out-dir DIR] <<'JSON'
    ...
    JSON
    ```
-   脚本写出 `<slug>-traverse.html`（地图 + 详情 + 下一步卡片，可离线打开）和 `.svg`，并打印文字大纲。`--lint` 报错先改载荷再继续。
-6. **交付**：正文 600–900 字讲清主线并直接回答原问题（不要逐节点复述卡片），附 `--outline` 大纲和文件链接；不要输出与主题无关的固定流程图或生图提示词。先交付结果，再给选项（见 [references/hosts.md](references/hosts.md)，读当前宿主那一节即可）。
+   标准输出返回单个 JSON，含 `round_html_path`（本轮不可变快照 `<slug>-r1.html`，聊天里优先链接它，避免第 2 轮覆盖）、`round_svg_path`、`html_path`、`svg_path`、`merge_handle`（供下轮 `--merge` 使用）、`outline`、`next_hops` 与 `warnings`。若报错先按提示修正载荷（切勿猜测修改不存在的节点 ID）。
+6. **按宿主交付**（读 [references/hosts.md](references/hosts.md) 中当前宿主那一节）：
+   - **带内嵌/侧栏图形预览的宿主（Antigravity / DSH）**：正文 **200–350 字**直接给出有前提边界的结论与 1 句看图导引，附 `round_html_path` 链接（不必再重复粘贴完整 `outline`，避免同屏三份重复）。
+   - **纯终端宿主（Claude Code / Codex / 无图形环境）**：正文 **500–800 字**讲清主线并直接回答原问题，附 `--report` 返回的 `outline` 与本地文件路径。
+   - 先交付结果，再给 2–4 个下一步选项；不要输出与主题无关的固定流程图或生图提示词。
 
 ## 第 2 轮及以后（用户选了某个节点）
 
 用户通过选项、编号 `[1]..[4]` 或直接说出节点继续时：
 
-1. 不重复开场定义。先用 1 句话说明这个节点在整张图中的位置，再只围绕它补 ≤6 个新节点（局部相关概念 + 往下 2–3 步）。
+1. 不重复开场定义。先用 1 句话说明该节点在整张图中的位置，再只围绕它补 ≤6 个新节点（局部相关概念 + 往下 2–3 步）。
 2. 自由提问对不上已有节点：挂到最相近的节点；实在没有，作为当前焦点的新增相关概念。
-3. 写增量 JSON（不写进工作区），先做合并预演 `--lint --merge`，再合并并渲染：
+3. 写精简增量 JSON（`focus` + `rel`/`lanes`/`loops`/`next`，脚本自动推导 `graph_id`、`base_round` 与幂等 `delta_id`），优先传入上一轮 `--report` 返回的 `merge_handle`（防止跨主题误合并），单次调用完成合并与渲染：
    ```bash
-   python3 "<skill_dir>/scripts/render_subgraph.py" --stdin --lint --merge latest <<'JSON'
-   ...
-   JSON
-   python3 "<skill_dir>/scripts/render_subgraph.py" --stdin --merge latest --outline <<'JSON'
+   python3 -B "<skill_dir>/scripts/render_subgraph.py" --stdin --merge "<merge_handle>" --report <<'JSON'
    ...
    JSON
    ```
-   `latest` 指向当前工作区最近一次生成的图；也可传 `<slug>` 或上一轮 `graph.json` 路径。同一 `delta_id` 重跑安全（内容冲突会报错）；`base_round` 不一致会被拒绝。若已全部展开完毕不想继续追问，设 `"terminal": true` 并省略或置空 `next_hops`。
-4. 默认输出**聚焦视图**（顶部显示学习路径，当前节点居中，新增卡片带“新增”标记），页面右上角有“聚焦视图 / 完整图谱”切换按钮（纯 CSS，不依赖脚本，也不跳转页面，沙箱预览里同样可用）。只需交付 `<slug>-traverse.html` 一个链接；`<slug>-overview.html` 内容相同，只是默认打开完整图谱。
-5. 最后的 JSON 里 `next_hops`、`new_node_ids`、`path` 可直接用来写下一步选项和路径提示。
+   使用 `--merge latest` 时，载荷须携带匹配的 `graph_id` 或 `slug`。若已全部展开完毕不想继续追问，设 `"terminal": true` 并省略或置空 `next` / `next_hops`。
+4. 默认输出**聚焦视图**（顶部显示学习路径，当前节点居中，新增卡片带“新增”标记），页面右上角自带纯 CSS“聚焦视图 / 完整图谱”切换按钮（不依赖脚本、不跳转页面），**不再默认生成多余的 `-overview.html`**（仅明确需要时加 `--emit-overview`）。聊天里优先交付本轮快照 `round_html_path`（`<slug>-r<N>.html`）。
 
 ## 交付前自检
 
-- 实际打开 HTML/SVG 截图查看：文字不截断、不重叠，深色模式可读。可用 `python3 "<skill_dir>/scripts/check_layout.py" <html> --png out.png` 自动检查（需本机 Chrome/Edge，无浏览器时跳过并依赖脚本内建几何门禁）。
-- 图里的解释与正文不互相矛盾；非终止轮 `next_hops` 严格 2–4 个，中文标题 ≤12 个汉字、英文 ≤5 词。
-- 无终端或只读环境：跳过脚本，直接给正文、缩进大纲、`--mermaid` 图和 `[1]..[N]` 编号选项。
+- 检查 `--report` 返回的 `ok: true` 与 `warnings`：脚本已内建校准后的防重叠/防溢出几何门禁，常规对话轮次无需调用 `check_layout.py` 启动无头浏览器（仅在布局存疑或回归验证时手动运行 `check_layout.py`）。
+- 核对正文结论、卡片要点、公式口径/单位与 `next_hops`（非终止轮 2–4 项，中文标题建议 ≤12 汉字、英文 ≤5 词）互不矛盾。
+- 无终端或只读环境：跳过脚本，直接给正文、缩进大纲、Mermaid 流程图和 `[1]..[N]` 编号选项。

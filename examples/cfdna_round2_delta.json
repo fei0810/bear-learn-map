@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "graph_id": "demo-cfdna-v1",
   "delta_id": "r2-bfs_chip-01",
   "base_round": 1,
@@ -11,6 +11,7 @@
       "axis": "bfs",
       "label": "配对白细胞测序 (Matched WBC)",
       "summary": "同管血液同时提取血浆 cfDNA 与白细胞 gDNA 对照测序，用于直接扣除造血来源突变。",
+      "detail": "成本边界：配对白细胞测序需达到与血浆相当甚至更高的有效去重深度才能扣干净低频 CHIP，使单样本测序成本近似翻倍，但仍是突变导向检测的金标准对照。",
       "source": "model"
     },
     {
@@ -29,6 +30,7 @@
       "lane_title": "CHIP 误判链",
       "label": "与早期 ctDNA 重叠的 VAF 区间",
       "summary": "CHIP 克隆突变在血浆中常呈 0.1%–2% 等位基因频率，与早期实体瘤 ctDNA 高度重叠无法凭频率阈值切开。",
+      "detail": "失效边界：简单调高 VAF 报警阈值会漏掉绝大多数 I 期实体瘤；调低阈值则会放进大量良性造血克隆突变，形成假阳性与灵敏度的两难。",
       "source": "model",
       "unverified_claims": ["0.1%–2% 为未检索核对的典型重叠区间参考范围"]
     },

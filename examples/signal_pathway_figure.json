@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "graph_id": "demo-fig-feedback-v1",
   "slug": "negative-feedback-loop-fig",
   "round": 1,
@@ -15,6 +15,7 @@
       "label": "PI 负反馈控制环路",
       "english": "PI Feedback Control Loop",
       "summary": "通过比较设定值与测量输出之差（误差 e(t)），同时结合比例与积分作用驱动被控对象收敛。",
+      "detail": "成立前提：开环对象为线性时不变（LTI）最小相位系统且执行器未饱和。环路闭合并非单向流水线，输出 y(t) 持续经负反馈通道回送至图左求和点。",
       "source": "figure",
       "source_ref": "全图主干环路"
     },
@@ -39,6 +40,7 @@
       "label": "比例 P 单独控制遗留稳态误差",
       "english": "Steady-State Offset",
       "summary": "当 e=0 时纯比例输出为 0，若维持负载需要非零驱动，系统必停在 e != 0 的稳态偏差处。",
+      "detail": "定量算例：对一阶对象 G(s)=K/(τs+1) 施加单位阶跃输入与纯比例增益 K_p，终值定理给出稳态误差 e_ss = 1/(1 + K·K_p) > 0；只要 K_p 有限，偏差就无法彻底归零。",
       "source": "model"
     },
     {
@@ -46,6 +48,7 @@
       "label": "积分 I 累积历史误差归零",
       "english": "Integral Action",
       "summary": "只要存在微小残余误差，积分项就持续累积输出直到误差彻底归零，从而消除稳态误差。",
+      "detail": "频域解释：积分环节 K_i/s 在直流频率 s→0 处提供无穷大开环增益，使单位阶跃输入的稳态误差 e_ss = 0；代价是执行器饱和时易出现积分饱和（Windup）。",
       "source": "figure",
       "source_ref": "控制器 Ki/s 支路"
     },
@@ -53,7 +56,7 @@
       "id": "m_lag",
       "label": "积分引入 -90° 相位滞后",
       "english": "Phase Lag",
-      "summary": "积分环节自身附加 -90 度相位延迟，与对象惯性叠加后压缩了系统相位裕度。",
+      "summary": "积分环节自身附加 -90° 相位延迟，与对象惯性叠加后压缩了系统相位裕度。",
       "source": "model"
     },
     {
@@ -61,6 +64,7 @@
       "label": "过度积分导致超调与振荡",
       "english": "Overshoot & Oscillation",
       "summary": "当总相移逼近 -180° 且开环增益 >= 1 时，负反馈反转成等效正反馈并引发持续振荡。",
+      "detail": "边界条件：对理想纯一阶对象（最大相移 -90°）配 PI 控制器（-90°），理论总相移趋近但不超过 -180°，只会欠阻尼超调；但只要对象含二阶惯性或纯时间延迟 e^(-sT)，过大的 K_i 就会在穿越频率处吞尽相位裕度并诱发失稳振荡。",
       "source": "model"
     }
   ],
@@ -79,7 +83,9 @@
       { "id": "lane_stab", "title": "路径 2：为何诱发振荡", "anchor_id": "fig_loop", "node_ids": ["m_lag", "m_osc"] }
     ]
   },
-  "closure_edges": [],
+  "closure_edges": [
+    { "from": "fig_plant", "to": "fig_sum", "kind": "cross_branch", "label": "输出 y(t) 负反馈回求和点形成闭环" }
+  ],
   "next_hops": [
     {
       "node_id": "m_osc",

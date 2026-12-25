@@ -1,182 +1,169 @@
 # 图谱数据结构与学科参考
 
-本规范把**图结构（`nodes` 与 `edges`）**和**页面排版（`view`）**分开：跨路径共用的概念只写一个节点，对照关系可以无方向，没有回扣就留空，并支持多轮合并。
+本规范把**图结构（节点与边）**和**页面排版（相关概念与深入路径）**分开：跨路径共用的概念只写一个节点，对照关系可以无方向，没有回扣就留空，并支持多轮合并。
 
-字段名里的 `bfs_ids`（= 相关概念）与 `lanes`（= 深入路径）只是数据字段，对用户一律说“相关概念 / 深入路径”。
+**v1.3 起推荐在对话中直接编写精简格式 `compact-1`**（约省 40% 输出 token，且无损归一化为规范 `v1.2` 落盘）；完整 `v1.2` / `v1.1` 与传统 `delta` 格式保持 100% 向后兼容。
+
+字段名里的 `bfs_ids` / `rel`（= 相关概念）与 `lanes`（= 深入路径）只是数据字段，对用户一律说“相关概念 / 深入路径”。
 
 ---
 
-## 1. 第 1 轮完整 JSON 结构（`graph.json`）
+## 1. 推荐精简格式（`compact-1`）
+
+### 1.1 第 1 轮精简载荷
+
+检测到 `"format": "compact-1"`（或存在 `"root"` 且无 `"nodes"`）时，脚本自动无损展开为规范 `v1.2`：
 
 ```json
 {
-  "schema_version": "1.2",
-  "graph_id": "unique-graph-id-or-slug",
+  "format": "compact-1",
   "slug": "ascii-kebab-slug",
-  "round": 1,
   "mode": "concept",
-  "language": "zh",
+  "lang": "zh",
   "question": "用户原始问题或输入图的主题",
-  "root_id": "idx",
-  "focus_id": "idx",
-  "applied_deltas": [],
-  "nodes": [
-    {
-      "id": "idx",
-      "label": "核心概念全称（建议 ≤18 汉字或 32 字符；卡片最多换 3 行）",
-      "english": "Canonical English Term",
-      "summary": "1–2 句核心原理或节点说明，用于详情面板与悬停提示（必填）",
-      "analogy": "仅起点可附带 1 句类比说明（可选）",
-      "analogy_limit": "类比不适用的边界条件（可选）",
-      "source": "model",
-      "unverified_claims": ["仅当本节点包含未检索核实的具体数字、年份或结论时填写"]
-    }
-  ],
-  "edges": [
-    {
-      "source": "n_left",
-      "target": "idx",
-      "relation": "简短关系名（≤8 汉字或 14 英文字符，超长会被 --lint 警告并在图上缩写）",
-      "relation_type": "prerequisite",
-      "directed": true
-    }
-  ],
-  "view": {
-    "bfs_ids": ["n_left", "n_right"],
-    "lanes": [
-      {
-        "id": "lane_1",
-        "title": "核心机制",
-        "anchor_id": "idx",
-        "node_ids": ["d1", "d2", "d3"]
-      }
-    ]
+  "root": {
+    "id": "idx",
+    "label": "核心概念全称（建议 ≤18 汉字或 32 字符）",
+    "en": "Canonical English Term",
+    "summary": "1 句核心原理，直接印在卡片正面（必填）",
+    "detail": "可选：点击后在详情面板与折叠索引中展开的深入推导、具体例子、反例或前提边界",
+    "analogy": "仅起点可附带 1 句类比说明（可选）",
+    "limit": "类比失效的边界条件（可选）",
+    "source": "model"
   },
-  "closure_edges": [
+  "rel": [
     {
-      "from": "d3",
-      "to": "idx",
-      "kind": "anchor",
-      "label": "回扣起点定义"
-    }
-  ],
-  "next_hops": [
-    {
-      "node_id": "d2",
-      "title": "继续深入核心机制",
-      "question": "选中后发起的完整后续问题",
-      "recommended": true
+      "id": "n_left",
+      "label": "前置概念",
+      "summary": "1 句说明",
+      "rel": "运行前提",
+      "type": "prerequisite",
+      "dir": "<-"
     },
     {
-      "node_id": "n_right",
-      "title": "对照右侧相关概念",
-      "question": "展开该相关概念的对比与边界。"
+      "id": "n_right",
+      "label": "对照概念",
+      "summary": "1 句说明",
+      "rel": "方案对照",
+      "type": "contrasts",
+      "dir": "<->"
     }
+  ],
+  "lanes": [
+    {
+      "title": "核心机制",
+      "steps": [
+        { "id": "d1", "label": "第一步", "summary": "1 句说明", "rel": "触发", "type": "causes" },
+        {
+          "id": "d2",
+          "label": "第二步（公式或定量结论）",
+          "summary": "1 句核心公式与口径",
+          "detail": "带数例子、精确单位（如 MiB/GiB）与成立前提。",
+          "rel": "定量展开",
+          "type": "causes",
+          "unverified": ["仅填写未检索核实的具体数字、年份或基准"]
+        }
+      ]
+    },
+    {
+      "title": "另一条视角",
+      "steps": [
+        { "id": "d3", "label": "支路起点", "summary": "1 句说明", "rel": "另一维度", "type": "part_of" },
+        { "use": "d2", "rel": "受同一上限约束", "type": "causes" }
+      ]
+    }
+  ],
+  "loops": [
+    ["d2", "idx", "anchor", "回扣起点定义"]
+  ],
+  "next": [
+    ["d2", "继续深入核心机制", "选中后发起的完整后续问题（首项自动标推荐）"],
+    ["n_right", "对照右侧相关概念", "展开该相关概念的对比与边界。"]
   ]
 }
 ```
 
-### 字段说明
-1. **关系类型与自动左右排布（无需手填 `side`）**：
-   - `edges[].relation_type` 支持：`prerequisite` | `generalizes` | `causes` | `part_of` | `contrasts` | `specializes` | `applies_to` | `confounds` | `supports` | `other`。
-   - 脚本把 `prerequisite`、`generalizes`、`part_of`、`supports` 放左侧，`applies_to`、`specializes`、`confounds`、`causes` 放右侧，其余平衡分配；两侧数量最多差 1。仅需手动调整时才在节点上填 `side: "left" | "right"`。
-   - 箭头方向跟 `source → target` 走：`source` 是相关概念、`target` 是核心概念时，箭头指向核心概念。
-   - 对称或双向关系（平行对比、互为对照）设 `"directed": false`，图中为无箭头连线。
-   - 路径里相邻两步之间的 `edges`（`source` 在前、`target` 在后）会显示为步骤之间的关系标签。
-2. **多路径共用节点**：同一个概念同时出现在两条 `lanes[].node_ids` 时，在 `nodes[]` 中**只写一条记录**（共用同一个 `id`），卡片上自动显示“与路径 N 共用”。路径标题不用写“路径 1：”，脚本自动编号并去掉这类前缀。
-3. **读图模式（`mode: "figure"`）**：当用户提供原理图、电路图、通路图或流程图时，设置 `"mode": "figure"`；每个节点标注 `"source": "figure" | "model"`（来自原图的元素 vs 补充说明），可在 `source_ref` 注明原图位置（如 `"图 2B"` 或 `"左下角反馈环"`）。
-4. **回环连线可选（`closure_edges` 允许 `[]`）**：`kind` 支持 `anchor`（回扣起点）| `cross_branch`（跨路径关联）| `prior_knowledge`（联系已有知识或原问题）。没有天然回环时留空数组，不强行补边。
-5. **后续问题仅在 `next_hops` 编写**：非终止轮 `next_hops` 严格保留 **2–4 个**分支，首项推荐可加 `"recommended": true`。`title` 须为单行短标题（中文 ≤12 个汉字、纯英文 ≤5 词，视觉宽度 `<= 22em`、`<= 36` 字符；`> 15em` 会触发提示）。若本轮已全部讲透不再追问，设 `"terminal": true` 并省略或传 `"next_hops": []`。页面右下角“下一步”卡片来自 `next_hops`；点击图上其他节点时，脚本自动生成 `"继续了解「{label}」的原理与适用条件。"`。
-6. **精确到具体结论的核验标注**：无未核实内容时省略 `unverified_claims`；若同一节点同时包含可推导公式与未核实的经验判断或数字，仅把后者列入 `unverified_claims`。
+#### `compact-1` 字段要点
+1. **顶层字段**：`slug`（必填），`graph_id`（缺省为 `safe_slug(slug)`），`mode`（`"concept" | "figure"`，默认 `"concept"`），`lang`/`language`（默认 `"zh"`），`question`，`terminal`（可选布尔）。
+2. **`root` 节点**：`id`（缺省自动取 `idx` 或 `<slug>_root`），`label`，`en`/`english`（可选），`summary`（必填），`detail`（可选），`analogy`（可选），`limit`/`analogy_limit`（可选），`source`（`"figure" | "model"`），`source_ref`（可选），`unverified`/`unverified_claims`（可选字符串列表）。
+3. **`rel` 相关概念数组**：每项同时包含节点字段与连向 `root` 的边字段：
+   - `rel`/`relation`：简短关系名（≤8 汉字或 14 英文字符）；
+   - `type`/`relation_type`：支持 `prerequisite` | `generalizes` | `part_of` | `supports`（自动放左侧），`specializes` | `applies_to` | `confounds` | `causes`（自动放右侧），`contrasts` | `other`（平衡分配）；默认 `"other"`；
+   - `dir`：`"<-"` 表示 `item -> root`，`"->"` 表示 `root -> item`，`"<->"` 或 `"--"` 表示无箭头双向对照（`directed: false`）。省略时自动推导：`contrasts` 默认 `"<->"`，左侧关系默认 `"<-"`，其余默认 `"->"`。
+4. **`lanes` 深入路径数组**：每条路径支持 `id`（可选）、`title`（自动编号并去掉“路径 1：”前缀）、`anchor`（默认 `root.id`）、`flat`（可选布尔）、`steps`：
+   - **新节点步骤**：写节点字段 + 与前一步的边字段（`rel`/`relation`、`type` 默认 `"causes"`、`dir` 默认 `"->"` 即 `prev -> step`，支持 `"<-"` 反向边与 `"--"`/`"<->"` 无向边、`via` 可覆写来源节点 ID）；
+   - **跨路径共用节点**：写 `{"use": "<existing_node_id>", "rel"?, "type"?, "dir"?, "via"?}`，复用已有节点并为本路径建立独立入边，卡片自动标注“与路径 N 共用”。
+5. **`extra_edges`（可选）**：补充跨节点连线（支持标准 `source`/`target`，也兼容无歧义的 `from`/`to` 并产生归一化提示；同时写且冲突会报错）。
+6. **`loops` / `closure_edges`（可选）**：回环与交汇，支持 `[from, to, kind, label]` 短数组或 `{from, to, kind, label}` 对象，`kind` 为 `anchor` | `cross_branch` | `prior_knowledge`。没有天然回环时留空 `[]`。
+7. **`next` / `next_hops`（可选）**：非终止轮须保留 **2–4 项**，支持 `[node_id, title, question]` 或 `{id/node_id, title, q/question, rec/recommended?}`；若全未标 `recommended`，首项自动推荐。`title` 建议 ≤12 汉字 / ≤5 英文词（`<=22em`）；13–20 汉字（`<=34em` / `<=48` 字符）降级为警告而非报错；超长仍报错。终止轮设 `"terminal": true` 并置空/省略 `next`。
+
+### 1.2 第 2 轮及以后精简增量（Compact Delta）
+
+检测到存在 `"focus"` 且无 `"add_nodes"` 时，脚本自动从上一轮 `graph.json` 推导 `graph_id`、`base_round`，并按规范化内容哈希生成幂等 `delta_id`（`auto-<sha256[:12]>`）：
+
+```json
+{
+  "focus": "d2",
+  "rel": [
+    { "id": "d2_a", "label": "新增对照概念", "summary": "1 句说明", "rel": "对比方案", "type": "contrasts", "dir": "<->" }
+  ],
+  "lanes": [
+    {
+      "title": "深入机制",
+      "steps": [
+        { "id": "d2_b", "label": "新增纵向节点", "summary": "1 句说明", "detail": "具体例子或推导边界", "rel": "进一步拆解", "type": "causes" }
+      ]
+    }
+  ],
+  "loops": [],
+  "next": [
+    ["d2_b", "继续了解新节点", "进一步展开 d2_b 的实现方式与适用条件。"],
+    ["d2_a", "对比新方案边界", "对比 d2_a 与当前焦点的适用条件差异。"]
+  ]
+}
+```
+
+运行单次合并并输出完整报告（优先传入上轮 `--report` 返回的 `merge_handle`，格式为 `<graph_path>@<graph_id>#r<round>`）：
+```bash
+python3 -B "$SKILL_DIR/scripts/render_subgraph.py" --stdin --merge "<merge_handle>" --report <<'JSON'
+...
+JSON
+```
 
 ---
 
-## 2. 常见学科纵向路径参考（`lanes[].title` 可自由命名）
+## 2. 渐进披露、读图与合并安全规则
+
+1. **卡片 `summary` vs 详情 `detail`**：
+   - `summary` 保持 1 句精炼要点，确保卡片正面不拥挤；
+   - `detail` 专用于关键节点（`root`、公式/定量节点、`next_hops` 节点）的深度内容：具体算例、反例、隐含假设或推导链。点击卡片时显示在 `#detail` 面板，禁用脚本时显示在底部全节点 `<details>` 卡片中。
+   - 不在 `next_hops` 里的其他节点，页面会自动基于其相邻边关系合成有针对性的追问，不再千篇一律套用模板句。
+2. **读图模式（`mode: "figure"` 与 `--image`）**：
+   - 每个节点必标 `source: "figure" | "model"`；来自原图的节点应填 `source_ref`（如 `"图 2B"`、`"右上角图例"`），渲染器会在详情面板、静态折叠卡片、卡片标签及大纲中直接展示 `source_ref`。
+   - 传入 `--image <本地图片路径>`（支持 `PNG`/`JPEG`/`WebP`/`GIF`，按文件头魔数校验，拒绝 SVG/HTML/脚本，上限 `2 MB`）时，脚本将其复制到 `<out_dir>/source_figure.<ext>`，并在 `graph.json` 仅记录 `figure_file` 与 `figure_mime`（**严禁把 base64 写进 `graph.json`**），后续 `--merge` 轮次自动继承。渲染 HTML 时：`<= 512 KB` 自动以 `data:` URI 内嵌实现单文件离线可读，`> 512 KB` 采用相对路径引用并给出提示。
+3. **严格错误边界与防误合并**：
+   - **绝不模糊改写未知节点 ID**：任何不存在的 `node_id` 都会以退出码 4 报错，并在错误消息中列出相近候选 ID 与全部合法 ID。
+   - **防跨图误合并**：`--merge "<merge_handle>"` 会同时核验文件路径、`graph_id` 与轮次 `#rN`；使用 `--merge latest` 时，载荷必须带有匹配的 `graph_id`（或 `slug`），缺失或不匹配直接拒绝并列出可用图谱。
+   - **冲突检测**：`add_nodes` 若命中已存在节点 ID 且任何非空字段（`label`/`summary`/`detail`/`english`/`source`/`source_ref`）不一致，直接报错拒绝静默覆盖；`add_edges` 与 `add_closure_edges` 存在结构冲突同样报错。
+   - **单轮快照与单 HTML 双视图**：每轮同时写出 `<slug>-traverse.html`/`.svg` 与不可变快照 `<slug>-r<round>.html`/`.svg`。第 2 轮起单个 HTML 内自带纯 CSS“聚焦视图 / 完整图谱”切换，默认不再写出重复的 `<slug>-overview.html`（需时显式加 `--emit-overview`）。
+
+---
+
+## 3. 常见学科纵向路径参考（`lanes[].title` 可自由命名）
 
 | 学科领域 | 推荐纵向路径切分（按需选 2–4 列，每列 2–4 层） | 具体依据形式 |
 | :--- | :--- | :--- |
-| **理工 / 数学** | `核心机理` / `数学原理或推导` / `适用范围` / `特例与反例` | 公理、前提、引理、量纲、边界条件 |
+| **理工 / 数学** | `核心机理` / `数学原理或推导` / `适用范围` / `特例与反例` | 公理、前提、口径、量纲/单位、边界条件 |
 | **生物 / 医学** | `分子或生理机制` / `证据与对照设计` / `混杂与偏倚` / `临床应用限制` | 通路因果、队列设计、混杂因素、检出限 |
-| **工程 / 系统** | `架构与数据流` / `资源约束与权衡` / `常见故障模式` / `部署与演进` | 延迟/内存/吞吐量、并发冲突、回退机制 |
+| **工程 / 系统** | `架构与数据流` / `资源约束与权衡` / `常见故障模式` / `部署与演进` | 延迟/显存(MiB/GiB)/带宽、并发冲突、回退机制 |
 | **经济 / 社科** | `行动者与激励` / `制度与约束条件` / `因果识别与替代解释` / `政策争议` | 均衡条件、自然实验、结构约束、反例 |
 | **人文 / 历史** | `思想源流` / `核心概念演变` / `学派分歧` / `现代影响与批评` | 一手文本语境、历史节点、学派对照 |
 
 ---
 
-## 3. 第 2 轮及以后增量格式（`delta.json`）
+## 4. 规范完整格式（`v1.2`，落盘与向后兼容参考）
 
-当用户选择上一轮某个节点继续学习时，优先通过 `--stdin` 传入增量 JSON，先预演 `--lint --merge` 再合并：
-```bash
-python3 "$SKILL_DIR/scripts/render_subgraph.py" --stdin --lint --merge latest <<'JSON'
-...
-JSON
-python3 "$SKILL_DIR/scripts/render_subgraph.py" --stdin --merge latest   # 或 --merge "<slug>" / "<prev_graph.json>"
-```
+脚本最终持久化为规范 `graph.json`（`schema_version: "1.2"`），也继续完整支持直接输入 `v1.2` / `v1.1` 全量图谱或增量 `delta.json`：
 
-```json
-{
-  "schema_version": "1.2",
-  "graph_id": "必须与 prev_graph.json 一致",
-  "delta_id": "r2-focus_node_id-01",
-  "base_round": 1,
-  "focus_id": "d2",
-  "add_nodes": [
-    {
-      "id": "d2_a",
-      "parent_id": "d2",
-      "axis": "bfs",
-      "label": "新增横向对比概念",
-      "summary": "1–2 句说明",
-      "source": "model"
-    },
-    {
-      "id": "d2_b",
-      "parent_id": "d2",
-      "axis": "dfs",
-      "lane_title": "深入机制",
-      "label": "新增纵向节点",
-      "summary": "1–2 句说明",
-      "source": "model"
-    }
-  ],
-  "add_edges": [
-    {
-      "source": "d2",
-      "target": "d2_a",
-      "relation": "对比方案",
-      "relation_type": "contrasts",
-      "directed": false
-    },
-    {
-      "source": "d2",
-      "target": "d2_b",
-      "relation": "进一步拆解",
-      "relation_type": "causes",
-      "directed": true
-    }
-  ],
-  "add_closure_edges": [],
-  "next_hops": [
-    {
-      "node_id": "d2_b",
-      "title": "继续了解新节点",
-      "question": "进一步展开 d2_b 的实现方式与适用条件。",
-      "recommended": true
-    },
-    {
-      "node_id": "d2_a",
-      "title": "对比新方案的边界",
-      "question": "对比 d2_a 与当前焦点的适用条件差异。"
-    }
-  ]
-}
-```
-
-### 合并更新规则
-- **字段要求**：`delta_id`、`focus_id`、`add_nodes` 必填；`base_round` 建议填（缺省按当前轮，并给出警告）。`add_nodes` 每轮 ≤6 个（超限直接报错）；`add_edges` 必填 `source`/`target`（误写 `from`/`to` 会明确报错）；`add_closure_edges` 必填 `from`/`to`/`kind`。`axis: "bfs"` 为相关概念，`axis: "dfs"`（默认）按 `lane_title` 分组成深入路径，同组节点按顺序成链。
-- **`next_hops` 继承与终止**：增量省略 `next_hops` 时自动继承上一轮；显式传入时必须为 `2–4` 项（传 `[]` 报错）；设 `"terminal": true` 并置空或省略 `next_hops` 则进入终止态，不再主动追问。
-- **模式继承**：增量省略 `mode` 时自动继承上一轮；不得显式修改基图 `mode`。基图为 `"figure"` 时，新增节点仍须带 `"source": "figure" | "model"`。
-- **同一节点可多次展开**：对同一 `focus_id` 再次合并，新的相关概念和路径会累加到它的聚焦视图，不会覆盖之前的内容。
-- **输出位置**：按当前工作目录哈希隔离存放在 `~/.agents/user-data/bear-learn-map/<cwd_hash>/<slug>/`，不写入项目目录；合并时不指定 `--out-dir` 则写回上一轮 `graph.json` 所在目录。
-- **重复运行安全**：先匹配已提交的 `delta_id`（内容一致直接幂等返回；同 `delta_id` 携带不同内容会报冲突错误），再检查 `base_round` 必须等于当前轮次（落后或超前均拒绝）。
-- **聚焦视图与完整图谱**：第 2 轮起默认以 `focus_id` 为中心渲染（顶部是学习路径，新增卡片带“新增”标记），页面内带“聚焦视图 / 完整图谱”切换按钮（同一个 HTML 内含两张图，不跳转页面）；也可加 `--overview` 把完整图谱作为主输出。两种视图横向最多 5 列（`<= 1450px`），深层或超列节点自动收进页面底部折叠索引（禁用脚本也可阅读）。合并成功后打印的 JSON 含 `path`、`new_node_ids`、`next_hops` 及双视图尺寸统计，可直接用来写回复。
+- **全量图谱必填**：`root_id`、`nodes[]`（每项含 `id`、`label`、`summary`，可选 `english`、`detail`、`analogy`、`analogy_limit`、`source`、`source_ref`、`unverified_claims`）、`edges[]`（`source`、`target`、`relation`、`relation_type`、`directed`）、`view`（`bfs_ids[]`、`lanes[{id, title, anchor_id, node_ids[]}]`），可选 `closure_edges[{from, to, kind, label}]`、`next_hops[{node_id, title, question, recommended?}]`、`terminal`、`figure_file`、`figure_mime`。
+- **传统增量必填**：`delta_id`、`focus_id`、`add_nodes[]`（每轮 ≤6 个，`axis: "bfs" | "dfs"`，`lane_title`），建议填 `graph_id` 与 `base_round`，可选 `add_edges[]`、`add_closure_edges[]`、`next_hops[]`、`terminal`。完整示例见仓库 `examples/cfdna_round1.json` 与 `examples/cfdna_round2_delta.json`。
