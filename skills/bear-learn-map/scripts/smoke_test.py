@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map v1.4.0.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.4.1.
 
 Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
 CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
@@ -163,7 +163,7 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
-    assert rs.RENDERER_VERSION == "1.4.0", f"Expected RENDERER_VERSION 1.4.0, got {rs.RENDERER_VERSION}"
+    assert rs.RENDERER_VERSION == "1.4.1", f"Expected RENDERER_VERSION 1.4.1, got {rs.RENDERER_VERSION}"
     assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
 
     ok, failures = rs.check_palette_contrast()
@@ -1530,6 +1530,142 @@ def test_v140_export_round_filter_pins_and_pdf(home: Path, cwd: Path) -> None:
     assert "第 2 轮新增" in md2_txt and "最大允许纯延迟 τ_max" in md2_txt, md2_txt
 
 
+def test_v141_grid_preview_permille_and_box_badge(home: Path, cwd: Path) -> None:
+    """Verify v1.4.1 zero-padding --grid-preview, 0..1000 permille scaling, new relation aliases, and top-edge .fig-box.pin-low."""
+    v141_dir = home / "v141_assets"
+    v141_dir.mkdir(parents=True, exist_ok=True)
+    src_png = v141_dir / "diagram.png"
+    src_png.write_bytes(_make_png_bytes(320, 200))
+    src_pdf = v141_dir / "doc.pdf"
+    src_pdf.write_bytes(_make_two_page_pdf_bytes())
+
+    # 1. --grid-preview error when neither or both --image/--pdf are given
+    _assert_structured_error(
+        _run_cli(["--grid-preview", str(v141_dir / "bad.png")], cwd, home),
+        4,
+        "requires either --image or --pdf",
+    )
+    _assert_structured_error(
+        _run_cli(["--image", str(src_png), "--pdf", str(src_pdf), "--grid-preview", str(v141_dir / "bad2.png")], cwd, home),
+        4,
+        "requires either --image or --pdf",
+    )
+
+    # 2. Standalone --image --grid-preview preserves exact (320, 200) pixel dimensions (zero outer padding!)
+    gp_img = v141_dir / "grid_img.png"
+    p_gp = _run_cli(["--image", str(src_png), "--grid-preview", str(gp_img)], cwd, home)
+    if p_gp.returncode == 0:
+        rep_gp = json.loads(p_gp.stdout)
+        assert rep_gp["ok"] is True and rep_gp["width"] == 320 and rep_gp["height"] == 200, rep_gp
+        assert gp_img.is_file() and gp_img.stat().st_size > 200
+    else:
+        # Only acceptable if Pillow is absent in bare stdlib environment
+        assert "pillow" in (p_gp.stderr + p_gp.stdout).lower(), p_gp.stderr
+
+    # 3. Standalone --pdf --page 2 --crop 80,85,488,266 (0..1000 permille auto-rescaled!) --grid-preview
+    gp_pdf = v141_dir / "grid_pdf.png"
+    p_gpdf = _run_cli(
+        ["--pdf", str(src_pdf), "--page", "2", "--crop", "80,85,488,266", "--grid-preview", str(gp_pdf)],
+        cwd,
+        home,
+    )
+    if p_gpdf.returncode == 0:
+        rep_gpdf = json.loads(p_gpdf.stdout)
+        assert rep_gpdf["ok"] is True and gp_pdf.is_file()
+        assert any("0..1000 permille" in w for w in rep_gpdf.get("warnings", [])), rep_gpdf
+
+    # 4. 0..1000 permille pin normalization + v1.4.1 relation aliases + top-edge .fig-box.pin-low
+    payload = {
+        "format": "compact-1",
+        "slug": "v141-pin-alias",
+        "mode": "figure",
+        "lang": "zh",
+        "question": "如何验证千分比坐标自动折算与顶部紧贴框角标防遮挡？",
+        "root": {
+            "id": "core",
+            "label": "核心框图机制",
+            "summary": "验证千分比坐标与新增无歧义关系别名。",
+            "source": "figure",
+            "source_ref": "顶部主标题区",
+            "pin": [50, 30, 380, 95],  # 0..1000 permille -> [5.0, 3.0, 38.0, 9.5], y1=3.0 < 5.5 -> .fig-box.pin-low
+        },
+        "rel": [
+            {
+                "id": "n_in",
+                "label": "输入特征流",
+                "summary": "作为前置输入。",
+                "source": "figure",
+                "source_ref": "左侧输入",
+                "pin": [120, 480],  # 0..1000 permille -> [12.0, 48.0]
+                "rel": "输入依赖",
+                "type": "input",
+            },
+            {
+                "id": "n_cmp",
+                "label": "对照基线",
+                "summary": "与主机制对比。",
+                "source": "model",
+                "rel": "方案对照",
+                "type": "contrasts_with",
+            },
+            {
+                "id": "n_part",
+                "label": "内部子模块",
+                "summary": "组成部件。",
+                "source": "figure",
+                "source_ref": "中部模块",
+                "pin": [42, 35, 68, 62],  # normal 0..100 y1=35 >= 5.5 -> .fig-box (not pin-low)
+                "rel": "子组件",
+                "type": "has_part",
+            },
+        ],
+        "lanes": [
+            {
+                "title": "实例化与证据",
+                "steps": [
+                    {
+                        "id": "s1",
+                        "label": "具体特例",
+                        "summary": "特化实例。",
+                        "source": "model",
+                        "rel": "具体实例",
+                        "type": "example_of",
+                    },
+                    {
+                        "id": "s2",
+                        "label": "观测指标",
+                        "summary": "佐证信号。",
+                        "source": "model",
+                        "rel": "指标印证",
+                        "type": "indicates",
+                    },
+                ],
+            }
+        ],
+        "next": [
+            ["s1", "查看特例边界", "该特例在极端尺寸下是否保持成立？"],
+            ["n_cmp", "对比基线开销", "对照基线的额外开销来自哪里？"],
+        ],
+    }
+    out_d = home / "v141_out"
+    pr = _run_cli(
+        ["--stdin", "--image", str(src_png), "--out-dir", str(out_d), "--report"],
+        cwd,
+        home,
+        stdin_data=json.dumps(payload, ensure_ascii=False),
+    )
+    assert pr.returncode == 0, f"v1.4.1 render failed: {pr.stdout} {pr.stderr}"
+    rep = json.loads(pr.stdout)
+    w_joined = " | ".join(rep.get("warnings", []))
+    assert "0..1000 permille pin" in w_joined, w_joined
+    g = json.loads(Path(rep["graph_path"]).read_text(encoding="utf-8"))
+    by_id = {n["id"]: n for n in g["nodes"]}
+    assert by_id["core"]["pin"] == [5.0, 3.0, 38.0, 9.5], by_id["core"]
+    assert by_id["n_in"]["pin"] == [12.0, 48.0], by_id["n_in"]
+    html_s = Path(rep["round_html_path"]).read_text(encoding="utf-8")
+    assert 'class="fig-box pin-low"' in html_s and 'class="fig-box"' in html_s, "Expected both pin-low and standard fig-box"
+
+
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
@@ -1545,6 +1681,7 @@ def main() -> int:
         test_v131_wrap_latex_and_fence_guards(home, cwd)
         test_v132_triad_aliases_and_use_dedup(home, cwd)
         test_v140_export_round_filter_pins_and_pdf(home, cwd)
+        test_v141_grid_preview_permille_and_box_badge(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
         test_repo_examples_and_installer(home, cwd)

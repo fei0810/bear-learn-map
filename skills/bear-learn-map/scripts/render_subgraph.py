@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.4.0.
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.4.1.
 Outputs:
   - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
   - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.4.0"
+RENDERER_VERSION = "1.4.1"
 ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
@@ -66,6 +66,7 @@ RELATION_TYPE_ALIASES: Dict[str, str] = {
     "based_on": "prerequisite",
     "enables": "prerequisite",
     "precondition": "prerequisite",
+    "input": "prerequisite",
     # Unambiguous composition synonyms (left)
     "contains": "part_of",
     "includes": "part_of",
@@ -73,6 +74,7 @@ RELATION_TYPE_ALIASES: Dict[str, str] = {
     "component_of": "part_of",
     "belongs_to": "part_of",
     "composed_of": "part_of",
+    "has_part": "part_of",
     # Unambiguous generalization synonyms (left)
     "extends": "generalizes",
     "broadens": "generalizes",
@@ -86,6 +88,7 @@ RELATION_TYPE_ALIASES: Dict[str, str] = {
     "explains": "supports",
     "backs": "supports",
     "derives": "supports",
+    "indicates": "supports",
     # Unambiguous causal / effect / inhibition synonyms (right)
     "leads_to": "causes",
     "triggers": "causes",
@@ -119,6 +122,7 @@ RELATION_TYPE_ALIASES: Dict[str, str] = {
     "instantiates": "specializes",
     "narrows": "specializes",
     "exemplifies": "specializes",
+    "example_of": "specializes",
     # Unambiguous confounding / violation / constraint synonyms (right)
     "violates": "confounds",
     "breaks": "confounds",
@@ -130,6 +134,7 @@ RELATION_TYPE_ALIASES: Dict[str, str] = {
     # Unambiguous symmetric comparison synonyms
     "compares": "contrasts",
     "compares_with": "contrasts",
+    "contrasts_with": "contrasts",
     "versus": "contrasts",
     "vs": "contrasts",
     "differs_from": "contrasts",
@@ -272,8 +277,11 @@ def validate_raster_image(img_path: Path) -> Tuple[bytes, str, str]:
     return raw, ext, mime
 
 
-def _parse_crop_box(crop_spec: Optional[str]) -> Optional[Tuple[float, float, float, float]]:
-    """Parse 'x1,y1,x2,y2' percentage crop box in [0, 100]."""
+def _parse_crop_box(
+    crop_spec: Optional[str],
+    warnings_out: Optional[List[str]] = None,
+) -> Optional[Tuple[float, float, float, float]]:
+    """Parse 'x1,y1,x2,y2' percentage crop box in [0, 100] (auto-rescaling 0..1000 permille with warning)."""
     if crop_spec is None or not str(crop_spec).strip():
         return None
     parts = [p.strip() for p in str(crop_spec).split(",")]
@@ -283,6 +291,12 @@ def _parse_crop_box(crop_spec: Optional[str]) -> Optional[Tuple[float, float, fl
         vals = [float(p) for p in parts]
     except ValueError as exc:
         raise ValueError(f"Invalid numeric values in --crop '{crop_spec}'; expected numbers in 0..100.") from exc
+    if all(0.0 <= v <= 1000.0 for v in vals) and any(v > 105.0 for v in vals):
+        vals = [round(v / 10.0, 2) for v in vals]
+        if warnings_out is not None:
+            warnings_out.append(
+                f"Normalized --crop '{crop_spec}' from 0..1000 permille scale to 0..100 percentages {vals}."
+            )
     if any(not (0.0 <= v <= 100.0) for v in vals):
         raise ValueError(f"--crop values {vals} out of range; expected 0..100 percentages.")
     x1, y1, x2, y2 = vals
@@ -595,6 +609,80 @@ def extract_pdf_page_png(
         out_b, out_ext, out_mime = _transform_raster_bytes(raw_png, ext, mime, crop_box=rem_crop, max_dim=max_dim)
         return out_b, out_ext, out_mime, warns
     return raw_png, ext, mime, warns
+
+
+def render_grid_preview_png(raw_img_bytes: bytes) -> Tuple[bytes, int, int]:
+    """Overlay a zero-padding, exact-aspect-ratio 0..100% coordinate grid in-place onto a raster image.
+
+    Preserves exact (width, height) pixel dimensions so vision models with native full-image
+    normalized spatial encoders suffer zero outer-margin affine shift while lightweight models
+    can read 10..90 percentage ticks directly along all 4 inner edges.
+    """
+    import io
+
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # type: ignore
+    except ImportError as exc:
+        raise ValueError("--grid-preview requires Python Pillow (PIL) to render percentage grid overlays.") from exc
+
+    with Image.open(io.BytesIO(raw_img_bytes)) as im_in:
+        rgb = im_in.convert("RGBA")
+    w, h = rgb.size
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+
+    font_px = max(11, min(15, round(min(w, h) * 0.022)))
+    fnt: Any = None
+    for cand in (
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    ):
+        if Path(cand).is_file():
+            try:
+                fnt = ImageFont.truetype(cand, font_px)
+                break
+            except Exception:
+                pass
+    if fnt is None:
+        fnt = ImageFont.load_default()
+
+    for pct in range(5, 100, 5):
+        gx = round(w * pct / 100.0)
+        gy = round(h * pct / 100.0)
+        if pct % 10 != 0:
+            od.line([(gx, 0), (gx, h)], fill=(30, 58, 138, 24), width=1)
+            od.line([(0, gy), (w, gy)], fill=(30, 58, 138, 24), width=1)
+        else:
+            is_mid = pct == 50
+            fg = (185, 28, 28, 135) if is_mid else (29, 78, 216, 110)
+            bg = (255, 255, 255, 95)
+            step = 8
+            for y0 in range(0, h, step * 2):
+                od.line([(gx, y0), (gx, min(h, y0 + step))], fill=fg, width=1)
+                od.line([(gx, min(h, y0 + step)), (gx, min(h, y0 + step * 2))], fill=bg, width=1)
+            for x0 in range(0, w, step * 2):
+                od.line([(x0, gy), (min(w, x0 + step), gy)], fill=fg, width=1)
+                od.line([(min(w, x0 + step), gy), (min(w, x0 + step * 2), gy)], fill=bg, width=1)
+            lbl = str(pct)
+            tcol = (185, 28, 28, 235) if is_mid else (29, 78, 216, 225)
+            od.line([(gx, 0), (gx, 5)], fill=tcol, width=2)
+            od.line([(gx, max(0, h - 6)), (gx, h)], fill=tcol, width=2)
+            od.line([(0, gy), (5, gy)], fill=tcol, width=2)
+            od.line([(max(0, w - 6), gy), (w, gy)], fill=tcol, width=2)
+            for tx, ty, anc in ((gx, 7, "mt"), (gx, max(7, h - 7), "mb"), (7, gy, "lm"), (max(7, w - 7), gy, "rm")):
+                try:
+                    bb = od.textbbox((tx, ty), lbl, font=fnt, anchor=anc)
+                    od.rectangle([bb[0] - 2, bb[1] - 1, bb[2] + 2, bb[3] + 1], fill=(255, 255, 255, 208))
+                    od.text((tx, ty), lbl, font=fnt, fill=tcol, anchor=anc)
+                except Exception:
+                    od.text((tx, ty), lbl, font=fnt, fill=tcol)
+
+    out_im = Image.alpha_composite(rgb, ov).convert("RGB")
+    buf = io.BytesIO()
+    out_im.save(buf, format="PNG", optimize=True)
+    return buf.getvalue(), w, h
 
 
 def _char_em(ch: str) -> float:
@@ -1097,14 +1185,23 @@ def _normalize_pin(raw_pin: Any, ctx: str, warns: List[str]) -> Optional[List[fl
     if not isinstance(raw_pin, (list, tuple)) or len(raw_pin) not in (2, 4):
         warns.append(f"{ctx} ignored malformed pin {raw_pin!r}; expected [x, y] or [x1, y1, x2, y2] in 0..100.")
         return None
-    vals: List[float] = []
-    clamped = False
+    raw_floats: List[float] = []
     for v in raw_pin:
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             warns.append(f"{ctx} ignored non-numeric pin {raw_pin!r}; expected numbers in 0..100.")
             return None
         fv = float(v)
-        if not (-1e9 < fv < 1e9) or fv < -2.0 or fv > 102.0:
+        if not (-1e9 < fv < 1e9):
+            warns.append(f"{ctx} ignored out-of-range pin {raw_pin!r}; expected 0..100 percentages.")
+            return None
+        raw_floats.append(fv)
+    if all(0.0 <= fv <= 1000.0 for fv in raw_floats) and any(fv > 105.0 for fv in raw_floats):
+        raw_floats = [fv / 10.0 for fv in raw_floats]
+        warns.append(f"{ctx} normalized 0..1000 permille pin {raw_pin!r} into 0..100 percentages.")
+    vals: List[float] = []
+    clamped = False
+    for fv in raw_floats:
+        if fv < -2.0 or fv > 102.0:
             warns.append(f"{ctx} ignored out-of-range pin {raw_pin!r}; expected 0..100 percentages.")
             return None
         if fv < 0.0:
@@ -3741,14 +3838,15 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .stage{{margin:0 auto}}.view{{margin:0 auto}}
 .src-fig{{margin:0 auto 14px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:18px;display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(220px,1fr);gap:16px;align-items:center}}
 .src-fig.no-pins{{grid-template-columns:minmax(0,1fr)}}
-.src-fig-wrap{{display:block;width:100%;min-width:0;text-align:center}}
+.src-fig-wrap{{display:block;width:100%;min-width:0;padding:6px 0;text-align:center}}
 .src-fig-stage{{position:relative;display:inline-block;max-width:100%;min-width:0;line-height:0;vertical-align:middle}}
 .src-fig img{{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0;border-radius:10px;border:1px solid var(--line)}}
 .fig-spot{{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;line-height:1;text-decoration:none;cursor:pointer;z-index:2;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}}
 .fig-spot:hover,.fig-spot:focus-visible{{transform:translate(-50%,-50%) scale(1.14);background:var(--accent);outline:none;z-index:4}}
 .fig-spot.on{{transform:translate(-50%,-50%) scale(1.2);background:var(--clo);box-shadow:0 0 0 4px rgba(109,40,217,.32),0 2px 8px rgba(0,0,0,.4);z-index:5}}
 .fig-box{{position:absolute;border:2px solid var(--accent);border-radius:6px;background:rgba(59,91,219,.09);box-shadow:0 0 0 1.5px rgba(255,255,255,.86);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}}
-.fig-box > span{{position:absolute;top:-10px;left:-10px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}}
+.fig-box > span{{position:absolute;top:-20px;left:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}}
+.fig-box.pin-low > span{{top:auto;bottom:-20px}}
 .fig-box:hover,.fig-box:focus-visible{{border-color:var(--clo);background:rgba(109,40,217,.12);outline:none;z-index:3}}
 .fig-box.on{{border-color:var(--clo);border-width:2.5px;background:rgba(109,40,217,.16);box-shadow:0 0 0 3px rgba(109,40,217,.26),0 0 0 1.5px rgba(255,255,255,.9);z-index:4}}
 .fig-box.on > span{{background:var(--clo)}}
@@ -4029,9 +4127,10 @@ def render_html(
                 elif isinstance(fpin, list) and len(fpin) == 4:
                     x1, y1, x2, y2 = fpin
                     bw, bh = max(1.5, x2 - x1), max(1.5, y2 - y1)
+                    bcls = "fig-box pin-low" if y1 < 5.5 else "fig-box"
                     tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
                     spots.append(
-                        f'<a class="fig-box" href="#nd-{fn_id}" data-node="{fn_id}" '
+                        f'<a class="{bcls}" href="#nd-{fn_id}" data-node="{fn_id}" '
                         f'style="left:{x1:.2f}%;top:{y1:.2f}%;width:{bw:.2f}%;height:{bh:.2f}%" '
                         f'title="{tip_s}" aria-label="{tip_s}"><span>{f_idx}</span></a>'
                     )
@@ -4791,6 +4890,11 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--pdf", metavar="PDF_PATH", help="Optional local PDF file to rasterize a single page for figure mode.")
     parser.add_argument("--page", type=int, default=1, help="1-based page number when using --pdf (default: 1).")
     parser.add_argument("--crop", metavar="X1,Y1,X2,Y2", help="Optional crop box in 0..100 percentages applied to --image or --pdf.")
+    parser.add_argument(
+        "--grid-preview",
+        metavar="GRID_PNG_PATH",
+        help="Write a zero-padding 0..100%% coordinate grid preview PNG for --image or --pdf [--page] [--crop] and exit.",
+    )
     parser.add_argument("--focus", help="Override focus_id when rendering.")
     parser.add_argument("--overview", action="store_true", help="Render the full accumulated map instead of the focus view.")
     parser.add_argument("--compact", action="store_true", help="Render a smaller variant for inline embedding.")
@@ -4804,6 +4908,52 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         ok, failures = check_palette_contrast()
         print(json.dumps({"ok": ok, "failures": failures, "renderer_version": RENDERER_VERSION, "schema_version": SCHEMA_VERSION}, ensure_ascii=False, indent=2))
         return 0 if ok else 4
+
+    if args.grid_preview:
+        if bool(args.image) == bool(args.pdf):
+            print(
+                json.dumps({"ok": False, "errors": ["--grid-preview requires either --image or --pdf (not both)."], "warnings": []}, ensure_ascii=False, indent=2),
+                file=sys.stderr,
+            )
+            return 4
+        gp_warns: List[str] = []
+        try:
+            gp_crop = _parse_crop_box(args.crop, warnings_out=gp_warns)
+            if args.image:
+                src_b, _, _, iw = prepare_raster_image(
+                    Path(args.image).expanduser().resolve(),
+                    allow_resize=not bool(args.no_auto_resize),
+                    crop_box=gp_crop,
+                )
+            else:
+                src_b, _, _, iw = extract_pdf_page_png(
+                    Path(args.pdf).expanduser().resolve(),
+                    page_num=int(args.page),
+                    crop_box=gp_crop,
+                )
+            gp_warns.extend(iw)
+            grid_b, gw, gh = render_grid_preview_png(src_b)
+            gp_out = Path(args.grid_preview).expanduser().resolve()
+            gp_out.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_bytes(gp_out, grid_b)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": gp_warns}, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 4
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "renderer_version": RENDERER_VERSION,
+                    "grid_preview_path": str(gp_out),
+                    "width": gw,
+                    "height": gh,
+                    "warnings": gp_warns,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
 
     use_stdin = args.stdin or args.input_json == "-"
     if not use_stdin and not args.input_json:
@@ -4834,7 +4984,7 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         return 4
     if args.image or args.pdf:
         try:
-            crop_box = _parse_crop_box(args.crop)
+            crop_box = _parse_crop_box(args.crop, warnings_out=norm_warnings)
             if args.image:
                 img_bytes, img_ext, img_mime, img_warns = prepare_raster_image(
                     Path(args.image).expanduser().resolve(),
