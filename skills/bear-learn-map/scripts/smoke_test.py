@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.1.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.2.
 
 Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
 CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
@@ -163,7 +163,7 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
-    assert rs.RENDERER_VERSION == "1.3.1", f"Expected RENDERER_VERSION 1.3.1, got {rs.RENDERER_VERSION}"
+    assert rs.RENDERER_VERSION == "1.3.2", f"Expected RENDERER_VERSION 1.3.2, got {rs.RENDERER_VERSION}"
     assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
 
     ok, failures = rs.check_palette_contrast()
@@ -1116,6 +1116,175 @@ def test_v131_wrap_latex_and_fence_guards(home: Path, cwd: Path) -> None:
     assert clean_warns == [], f"Unexpected warnings on clean JSON: {clean_warns}"
 
 
+def test_v132_triad_aliases_and_use_dedup(home: Path, cwd: Path) -> None:
+    """Regression coverage for v1.3.2: triad 3-slot compilation, relation_type verb aliases, and Round 2 use dedup."""
+    # 1. Round 1 compact-1 with triad (list & dict), English relation_type aliases ('prevents', 'controls', 'requires'), and clean canonical graph.json output
+    r1_payload = {
+        "format": "compact-1",
+        "graph_id": "v132-triad-r1",
+        "slug": "v132-triad-test",
+        "mode": "concept",
+        "lang": "zh",
+        "question": "测试三件套槽位与关系动词归一化",
+        "root": {
+            "id": "r0",
+            "label": "标准结合自由能 ΔG°",
+            "summary": "恒温恒压平衡下 ΔG° = R·T·ln(Kd / c°)。",
+            "triad": [
+                "口径与单位：c° = 1 M 使对数无量纲，ΔG° 单位为 kJ/mol（Kd = 1 nM 时 ΔG° ≈ -51.4 kJ/mol < 0）",
+                "隐含成立前提：恒温恒压封闭体系达化学平衡且理想稀溶液活度系数近似为 1",
+                "具体失效边界：体内开放清除非平衡态或紧结合耗竭（[E]_T ≥ Kd）时不再适用",
+            ],
+        },
+        "rel": [
+            {
+                "id": "n_sat",
+                "label": "构象熵惩罚",
+                "summary": "刚性结合伴随构象自由度损失。",
+                "rel": "抑制增益",
+                "type": "prevents",
+                "dir": "<-",
+            },
+            {
+                "id": "n_res",
+                "label": "药物靶标驻留时间",
+                "summary": "体内药效持续性常受 τ = 1/k_off 控制。",
+                "triad": {
+                    "spec": "τ = 1 / k_off，单位为秒 (s) 或分钟 (min)",
+                    "premise": "一级不可逆或准不可逆解离动力学且游离药物被快速清除",
+                    "bound": "血药浓度长期维持远高于 Kd 的稳态输注场景下重新由平衡占有率主导",
+                },
+                "rel": "动力学对照",
+                "type": "controls",
+                "dir": "<->",
+            },
+        ],
+        "lanes": [
+            {
+                "title": "热力学拆解",
+                "steps": [
+                    {
+                        "id": "s1",
+                        "label": "十倍亲和力增益",
+                        "summary": "298.15 K 下 Kd 每降低 10 倍，ΔG° 负移约 5.71 kJ/mol。",
+                        "detail": "推导：ΔΔG° = R·T·ln(0.1) ≈ 8.314 × 298.15 × (-2.3026) J/mol",
+                        "triad": [
+                            "单位 kJ/mol（区别于 kcal/mol，1 kcal ≈ 4.184 kJ）",
+                            "温度恒定为 298.15 K 且结合化学计量比 1:1",
+                            "多价协同结合或变构体系不满足简单对数线性加和",
+                        ],
+                        "rel": "定量推演",
+                        "type": "requires",
+                    }
+                ],
+            }
+        ],
+        "next": [
+            ["s1", "深入焓熵补偿机制", "为什么强化氢键往往伴随熵损失？"],
+            ["n_res", "对比平衡与非平衡药效", "何时应优先优化 k_off 而非 Kd？"],
+        ],
+        "loops": [
+            ["s1", "r0", "十倍亲和力增益直接回扣结合自由能定义"],
+            ["s1", "n_res", "feedback_loop", "亲和力与驻留时间脱钩对照"],
+        ],
+    }
+    out_d = home / "v132_out"
+    p1 = _run_cli(["--stdin", "--report", "--out-dir", str(out_d)], cwd, home, stdin_data=json.dumps(r1_payload, ensure_ascii=False))
+    assert p1.returncode == 0, f"v1.3.2 r1 failed: {p1.stdout} {p1.stderr}"
+    rep1 = json.loads(p1.stdout)
+    w1 = " | ".join(rep1.get("warnings", []))
+    assert "normalized non-canonical relation_type 'prevents' to 'causes'" in w1, w1
+    assert "normalized non-canonical relation_type 'controls' to 'applies_to'" in w1, w1
+    assert "normalized non-canonical relation_type 'requires' to 'prerequisite'" in w1, w1
+
+    g1 = json.loads((out_d / "graph.json").read_text(encoding="utf-8"))
+    for n in g1["nodes"]:
+        assert "triad" not in n, f"triad must compile cleanly into canonical v1.2 detail: {n}"
+    n_r0 = next(n for n in g1["nodes"] if n["id"] == "r0")
+    assert "口径与单位：口径" not in n_r0["detail"], f"Duplicate triad prefix in: {n_r0['detail']}"
+    assert "口径与单位：" in n_r0["detail"] and "隐含成立前提：" in n_r0["detail"] and "具体失效边界：" in n_r0["detail"], n_r0["detail"]
+    n_s1 = next(n for n in g1["nodes"] if n["id"] == "s1")
+    assert n_s1["detail"].startswith("推导：") and "口径与单位：" in n_s1["detail"], n_s1["detail"]
+
+    # 2. Round 2 Compact Delta with cross-lane & intra-lane {"use": id, "rel": ...} sharing the same (focus -> id) pair (real Q17/Q18 failure pattern)
+    r2_delta = {
+        "focus": "s1",
+        "lanes": [
+            {
+                "title": "焓驱动分支",
+                "steps": [
+                    {
+                        "id": "ddg_pen",
+                        "label": "去溶剂化能垒 ΔΔG",
+                        "summary": "极性基团去水合带来正向自由能惩罚。",
+                        "rel": "定量展开",
+                        "type": "causes",
+                    },
+                    {
+                        "id": "hbond_net",
+                        "label": "氢键几何互补",
+                        "summary": "补偿去溶剂化惩罚。",
+                        "rel": "能量补偿",
+                        "type": "causes",
+                    },
+                    {
+                        "use": "ddg_pen",
+                        "rel": "同栏回指",
+                        "type": "causes",
+                    },
+                ],
+            },
+            {
+                "title": "特异性崩溃分支",
+                "steps": [
+                    {
+                        "use": "ddg_pen",
+                        "rel": "能量基础",
+                        "type": "causes",
+                    },
+                    {
+                        "id": "off_overload",
+                        "label": "高浓度脱靶饱和",
+                        "summary": "高浓度长孵育下非特异位点累积。",
+                        "rel": "边界溢出",
+                        "type": "causes",
+                    },
+                ],
+            },
+        ],
+        "next": [
+            ["ddg_pen", "量化去溶剂化惩罚", "如何估算极性基团去水合能垒？"],
+            ["off_overload", "控制高浓度脱靶", "如何确定特异性窗口上限？"],
+        ],
+    }
+    p2 = _run_cli(
+        ["--stdin", "--merge", rep1["merge_handle"], "--report"],
+        cwd,
+        home,
+        stdin_data=json.dumps(r2_delta, ensure_ascii=False),
+    )
+    assert p2.returncode == 0, f"v1.3.2 r2 use-dedup failed: {p2.stdout} {p2.stderr}"
+    rep2 = json.loads(p2.stdout)
+    w2 = " | ".join(rep2.get("warnings", []))
+    assert "reused existing edge" in w2 and "skipped duplicate placement" in w2, w2
+
+    # 3. figure mode missing all source_ref triggers graph-level warning; incomplete triad triggers structural warning
+    fig_no_sref = {
+        "format": "compact-1",
+        "slug": "fig-no-sref",
+        "mode": "figure",
+        "question": "测试读图漏填 source_ref 提示",
+        "root": {"id": "f0", "label": "框图主干", "summary": "来自原图但漏写位置。", "source": "figure", "triad": ["仅写一项"]},
+        "rel": [{"id": "f1", "label": "补充节点", "summary": "模型补充。", "rel": "解释", "type": "supports", "source": "model"}],
+        "lanes": [{"title": "路径", "steps": [{"id": "f2", "label": "原图模块", "summary": "模块说明。", "rel": "推进", "type": "causes", "source": "figure"}]}],
+        "next": [["f2", "查看原图模块", "问1"], ["f1", "查看补充节点", "问2"]],
+    }
+    pf = _run_cli(["--stdin", "--lint"], cwd, home, stdin_data=json.dumps(fig_no_sref, ensure_ascii=False))
+    assert pf.returncode == 0, pf.stdout
+    wf = " | ".join(json.loads(pf.stdout).get("warnings", []))
+    assert "without 'source_ref'" in wf and "triad expects 3 non-empty strings" in wf, wf
+
+
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
@@ -1129,6 +1298,7 @@ def main() -> int:
         test_semantics_dom_svg_and_layout_bugs(home, cwd)
         test_image_flag_and_inheritance(home, cwd)
         test_v131_wrap_latex_and_fence_guards(home, cwd)
+        test_v132_triad_aliases_and_use_dedup(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
         test_repo_examples_and_installer(home, cwd)

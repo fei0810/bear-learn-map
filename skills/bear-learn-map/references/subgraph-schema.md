@@ -10,7 +10,7 @@
 
 ## 1. 推荐结构紧凑格式（`compact-1`）
 
-> **重要防呆提示**：① JSON 字符串内写数学公式请直接使用纯文本与 Unicode 符号（`× ÷ ≈ ≤ ≥ ≠ Δ √ → ^ ₀₁₂`），**严禁写单反斜杠 LaTeX**（如 `\frac`、`\times`、`\sum`）；② `compact-1` 只精简连线结构，核心节点、定量/公式节点与 `next` 目标节点（3–5 个关键节点）请充实 `detail`，完整写清**口径与精确单位、成立前提、失效边界**；③ `rel` 边关系名 **≤8 汉字 / 14 英文字符**，`next` 追问短标题 **≤12 汉字 / 5 英文词**。
+> **重要防呆提示**：① JSON 字符串内写数学公式请直接使用纯文本与 Unicode 符号（`× ÷ ≈ ≤ ≥ ≠ Δ √ → ^ ₀₁₂`），**严禁写单反斜杠 LaTeX**（如 `\frac`、`\times`、`\sum`）；② `compact-1` 只精简连线结构，每张图选 **1–3 个核心定量/公式节点**使用三元槽 `"triad": ["口径与单位（含带数算例、量纲齐次、对数标准态如 c°=1 M、正负号核对与 GiB/GB 进制）", "成立前提（分布/隔离/参照系等非平凡隐含假设）", "失效边界（具体反例或饱和失稳条件）"]` **替代** `detail`，其余 2–3 个关键节点直接写 `detail`（**同一节点二选一，避免双写冗长稀释**）；③ 核心节点总数字须与路径分步算例求和严格一致，`loops` / `next` 引用的节点 ID 必须逐字匹配已声明的 `"id"`；④ `rel` 边关系名 **≤8 汉字 / 14 英文字符**，`next` 追问短标题 **≤12 汉字 / 5 英文词**。
 
 ### 1.1 第 1 轮紧凑载荷
 
@@ -27,8 +27,8 @@
     "id": "idx",
     "label": "核心概念全称（建议 ≤18 汉字或 32 字符）",
     "en": "Canonical English Term",
-    "summary": "1 句核心原理，直接印在卡片正面（必填）",
-    "detail": "关键节点深入解释：明确机制口径、成立前提与失效边界（建议 3–5 个关键节点填写 detail）",
+    "summary": "1 句核心原理，直接印在卡片正面（必填；汇总数字须与下方路径算例一致）",
+    "detail": "核心机制口径、关键适用前提与失效边界（常规节点直接填 detail）",
     "analogy": "仅起点可附带 1 句类比说明（可选）",
     "limit": "类比失效的边界条件（可选）",
     "source": "model"
@@ -46,7 +46,7 @@
       "id": "n_right",
       "label": "对照概念",
       "summary": "1 句说明",
-      "detail": "对照方案的定量复杂度/适用边界对比（使用 Unicode 符号如 O(1)、×、≈，禁单反斜杠 LaTeX）",
+      "detail": "对照方案的定量复杂度、精确单位与适用边界对比（使用 Unicode 符号如 O(1)、×、≈，禁单反斜杠 LaTeX）",
       "rel": "方案对照",
       "type": "contrasts",
       "dir": "<->"
@@ -56,15 +56,19 @@
     {
       "title": "核心机制",
       "steps": [
-        { "id": "d1", "label": "第一步", "summary": "1 句说明", "rel": "触发步骤", "type": "causes" },
+        { "id": "d1", "label": "第一步", "summary": "1 句说明", "detail": "机理推导衔接说明", "rel": "触发步骤", "type": "causes" },
         {
           "id": "d2",
-          "label": "第二步（公式或定量结论）",
+          "label": "第二步（核心公式或定量结论）",
           "summary": "1 句核心公式与物理口径（纯文本/Unicode 符号）",
-          "detail": "带数算例、精确单位（严格区分 MiB/GiB 与 MB/GB，标明物理单位）、成立前提与失效边界。",
+          "triad": [
+            "公式各项定义、带数算例与精确单位（核对量纲齐次与正负号，如 ln(Kd/c°) 含 c°=1 M，区分 GiB 与 GB）",
+            "显式写出非平凡隐含假设（如 i.i.d.、稀溶液 [S]≫[E]_T、开路零分流、先验代表部署人群）",
+            "具体失效反例或饱和/失稳边界条件"
+          ],
           "rel": "定量展开",
           "type": "causes",
-          "unverified": ["仅填写未检索核实的具体数字、年份或基准"]
+          "unverified": ["仅填写题目/原图未给出且本次未查证的外部经验数字、年份或基准"]
         }
       ]
     },
@@ -88,16 +92,16 @@
 
 #### `compact-1` 字段要点
 1. **顶层字段**：`slug`（必填），`graph_id`（缺省为 `safe_slug(slug)`），`mode`（`"concept" | "figure"`，默认 `"concept"`），`lang`/`language`（默认 `"zh"`），`question`，`terminal`（可选布尔）。
-2. **`root` 节点**：`id`（缺省自动取 `idx` 或 `<slug>_root`），`label`，`en`/`english`（可选），`summary`（必填），`detail`（可选），`analogy`（可选），`limit`/`analogy_limit`（可选），`source`（`"figure" | "model"`），`source_ref`（可选），`unverified`/`unverified_claims`（可选字符串列表）。
+2. **`root` 与普通节点通用字段**：`id`（`root` 缺省取 `idx` 或 `<slug>_root`，其余节点必填），`label`，`en`/`english`（可选），`summary`（必填），`detail`（可选深入段落），`triad`（**推荐用于定量/公式/核心机制节点**：`["口径与单位", "成立前提", "失效边界"]` 三元字符串数组，或 `{"spec", "premise", "bound"}` 对象，归一化时无损合入 `detail`），`analogy`（可选），`limit`/`analogy_limit`（可选），`source`（`"figure" | "model"`），`source_ref`（`mode: "figure"` 且 `source: "figure"` 时应填原图具体位置，如 `"右上角比例尺 500 m"`），`unverified`/`unverified_claims`（可选字符串列表）。
 3. **`rel` 相关概念数组**：每项同时包含节点字段与连向 `root` 的边字段：
    - `rel`/`relation`：简短关系名（≤8 汉字或 14 英文字符）；
-   - `type`/`relation_type`：支持 `prerequisite` | `generalizes` | `part_of` | `supports`（自动放左侧），`specializes` | `applies_to` | `confounds` | `causes`（自动放右侧），`contrasts` | `other`（平衡分配）；默认 `"other"`；
+   - `type`/`relation_type`：10 个规范枚举为 `prerequisite` | `generalizes` | `part_of` | `supports`（自动放左侧），`specializes` | `applies_to` | `confounds` | `causes`（自动放右侧），`contrasts` | `other`（平衡分配）；默认 `"other"`（常见无歧义英文动词同义词如 `requires`/`prevents`/`controls` 会带警告归一化，未知枚举仍报错）；
    - `dir`：`"<-"` 表示 `item -> root`，`"->"` 表示 `root -> item`，`"<->"` 或 `"--"` 表示无箭头双向对照（`directed: false`）。省略时自动推导：`contrasts` 默认 `"<->"`，左侧关系默认 `"<-"`，其余默认 `"->"`。
 4. **`lanes` 深入路径数组**：每条路径支持 `id`（可选）、`title`（自动编号并去掉“路径 1：”前缀）、`anchor`（默认 `root.id`）、`flat`（可选布尔）、`steps`：
    - **新节点步骤**：写节点字段 + 与前一步的边字段（`rel`/`relation`、`type` 默认 `"causes"`、`dir` 默认 `"->"` 即 `prev -> step`，支持 `"<-"` 反向边与 `"--"`/`"<->"` 无向边、`via` 可覆写来源节点 ID）；
    - **跨路径共用节点**：写 `{"use": "<existing_node_id>", "rel"?, "type"?, "dir"?, "via"?}`，复用已有节点并为本路径建立独立入边，卡片自动标注“与路径 N 共用”。
 5. **`extra_edges`（可选）**：补充跨节点连线（支持标准 `source`/`target`，也兼容无歧义的 `from`/`to` 并产生归一化提示；同时写且冲突会报错）。
-6. **`loops` / `closure_edges`（可选）**：回环与交汇，支持 `[from, to, kind, label]` 短数组或 `{from, to, kind, label}` 对象，`kind` 为 `anchor` | `cross_branch` | `prior_knowledge`。没有天然回环时留空 `[]`。
+6. **`loops` / `closure_edges`（可选）**：回环与交汇，支持 `[from, to, kind, label]` 四元数组、`[from, to, label]` 三元简写（自动按 `to` 是否为起点推导 `anchor` 或 `cross_branch`）或 `{from, to, kind?, label}` 对象，`kind` 为 `anchor` | `cross_branch` | `prior_knowledge`。没有天然回环时留空 `[]`。
 7. **`next` / `next_hops`（可选）**：非终止轮须保留 **2–4 项**，支持 `[node_id, title, question]` 或 `{id/node_id, title, q/question, rec/recommended?}`；若全未标 `recommended`，首项自动推荐。`title` 建议 ≤12 汉字 / ≤5 英文词（`<=22em`）；13–20 汉字（`<=34em` / `<=48` 字符）降级为警告而非报错；超长仍报错。终止轮设 `"terminal": true` 并置空/省略 `next`。
 
 ### 1.2 第 2 轮及以后精简增量（Compact Delta）

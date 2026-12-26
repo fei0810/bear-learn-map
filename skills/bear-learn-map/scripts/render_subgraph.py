@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.1.
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.2.
 Outputs:
   - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
   - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.3.1"
+RENDERER_VERSION = "1.3.2"
 ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
@@ -48,6 +48,93 @@ LEFT_RELATIONS = {"prerequisite", "generalizes", "part_of", "supports"}
 RIGHT_RELATIONS = {"specializes", "applies_to", "confounds", "causes"}
 SYMMETRIC_RELATIONS = {"contrasts", "other"}
 VALID_RELATION_TYPES = LEFT_RELATIONS | RIGHT_RELATIONS | SYMMETRIC_RELATIONS
+RELATION_TYPE_ALIASES: Dict[str, str] = {
+    # Unambiguous prerequisite / dependency synonyms (left)
+    "requires": "prerequisite",
+    "require": "prerequisite",
+    "required_by": "prerequisite",
+    "depends_on": "prerequisite",
+    "depends": "prerequisite",
+    "dependency": "prerequisite",
+    "assumes": "prerequisite",
+    "based_on": "prerequisite",
+    "enables": "prerequisite",
+    "precondition": "prerequisite",
+    # Unambiguous composition synonyms (left)
+    "contains": "part_of",
+    "includes": "part_of",
+    "comprises": "part_of",
+    "component_of": "part_of",
+    "belongs_to": "part_of",
+    "composed_of": "part_of",
+    # Unambiguous generalization synonyms (left)
+    "extends": "generalizes",
+    "broadens": "generalizes",
+    "abstracts": "generalizes",
+    # Unambiguous evidential / derivation synonyms (left)
+    "validates": "supports",
+    "justifies": "supports",
+    "proves": "supports",
+    "evidences": "supports",
+    "confirms": "supports",
+    "explains": "supports",
+    "backs": "supports",
+    "derives": "supports",
+    # Unambiguous causal / effect / inhibition synonyms (right)
+    "leads_to": "causes",
+    "triggers": "causes",
+    "produces": "causes",
+    "induces": "causes",
+    "drives": "causes",
+    "results_in": "causes",
+    "yields": "causes",
+    "prevents": "causes",
+    "mitigates": "causes",
+    "inhibits": "causes",
+    "blocks": "causes",
+    "reduces": "causes",
+    "increases": "causes",
+    "determines": "causes",
+    # Unambiguous scope / control / application synonyms (right)
+    "addresses": "applies_to",
+    "controls": "applies_to",
+    "regulates": "applies_to",
+    "governs": "applies_to",
+    "modulates": "applies_to",
+    "targets": "applies_to",
+    "handles": "applies_to",
+    "solves": "applies_to",
+    "models": "applies_to",
+    "quantifies": "applies_to",
+    "measures": "applies_to",
+    "uses": "applies_to",
+    # Unambiguous specialization synonyms (right)
+    "refines": "specializes",
+    "instantiates": "specializes",
+    "narrows": "specializes",
+    "exemplifies": "specializes",
+    # Unambiguous confounding / violation / constraint synonyms (right)
+    "violates": "confounds",
+    "breaks": "confounds",
+    "disrupts": "confounds",
+    "distorts": "confounds",
+    "biases": "confounds",
+    "limits": "confounds",
+    "constrains": "confounds",
+    # Unambiguous symmetric comparison synonyms
+    "compares": "contrasts",
+    "compares_with": "contrasts",
+    "versus": "contrasts",
+    "vs": "contrasts",
+    "differs_from": "contrasts",
+    "opposes": "contrasts",
+    "tradeoff": "contrasts",
+    "alternative": "contrasts",
+    # Unambiguous neutral relation synonyms
+    "relates_to": "other",
+    "related_to": "other",
+    "associated_with": "other",
+}
 VALID_MODES = {"concept", "figure"}
 VALID_SOURCES = {"figure", "model"}
 VALID_AXES = {"bfs", "dfs"}
@@ -508,6 +595,125 @@ def _shorten_widget_title(t_clean: str) -> str:
     return out.rstrip(" ，,：:；;、-—–（(") + "…"
 
 
+def _normalize_relation_type(rtype: Any, ctx: str, warns: List[str]) -> Any:
+    if not isinstance(rtype, str):
+        return rtype
+    cleaned = rtype.strip()
+    if cleaned in VALID_RELATION_TYPES:
+        return cleaned
+    key = re.sub(r"[\s\-]+", "_", cleaned.lower())
+    if key in VALID_RELATION_TYPES:
+        if key != rtype:
+            warns.append(f"{ctx} normalized relation_type {rtype!r} to '{key}'.")
+        return key
+    mapped = RELATION_TYPE_ALIASES.get(key)
+    if mapped is not None:
+        warns.append(f"{ctx} normalized non-canonical relation_type {rtype!r} to '{mapped}'.")
+        return mapped
+    return rtype
+
+
+_TRIAD_DICT_SLOTS: Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]] = (
+    ("spec", "unit", "units", "scope", "formula"),
+    ("premise", "assume", "assumption", "assumptions", "precondition", "preconditions"),
+    ("bound", "boundary", "breakdown", "failure", "limit"),
+)
+_TRIAD_ALLOWED_KEYS = {k for grp in _TRIAD_DICT_SLOTS for k in grp}
+
+
+def _compile_triad_text(raw_triad: Any, ctx: str, lang: str, warns: List[str]) -> str:
+    """Compile optional 3-slot scientific triad into natural canonical v1.2 detail prose."""
+    slots: List[str] = []
+    if isinstance(raw_triad, (list, tuple)):
+        for si, item in enumerate(raw_triad):
+            if item is None:
+                slots.append("")
+            elif isinstance(item, str):
+                slots.append(item.strip())
+            else:
+                raise ValueError(f"{ctx} triad[{si}] must be a string.")
+        if len(slots) != 3 or any(not s for s in slots[:3]):
+            warns.append(
+                f"{ctx} triad expects 3 non-empty strings [scope_and_units, assumptions, breakdown_boundary] (got {len(slots)})."
+            )
+    elif isinstance(raw_triad, dict):
+        unknown = sorted(set(raw_triad.keys()) - _TRIAD_ALLOWED_KEYS)
+        if unknown:
+            raise ValueError(
+                f"{ctx} triad has unknown key(s) {unknown}; expected spec/premise/bound."
+            )
+        for key_group in _TRIAD_DICT_SLOTS:
+            val: Any = ""
+            for k in key_group:
+                if k in raw_triad and raw_triad[k] is not None:
+                    val = raw_triad[k]
+                    break
+            if not isinstance(val, str):
+                raise ValueError(f"{ctx} triad slot {key_group[0]!r} must be a string.")
+            slots.append(val.strip())
+        if any(not s for s in slots):
+            warns.append(
+                f"{ctx} triad object expects non-empty 'spec', 'premise', and 'bound' strings."
+            )
+    else:
+        raise ValueError(
+            f"{ctx} triad must be a 3-string list [scope_and_units, assumptions, breakdown_boundary] or {{spec, premise, bound}} object."
+        )
+
+    is_en = str(lang or "zh").lower().startswith("en")
+    if is_en:
+        meta = (
+            ("Scope & units", r"^(?:scope|unit|units|formula|dimension)[^:]{0,16}:"),
+            ("Assumptions", r"^(?:assumption|assumptions|precondition|preconditions|premise)[^:]{0,16}:"),
+            ("Breakdown", r"^(?:breakdown|failure|boundary|limit|limits)[^:]{0,16}:"),
+        )
+        sep, colon, end_dot = "; ", ": ", "."
+    else:
+        meta = (
+            ("口径与单位", r"^(?:核心)?(?:物理|统计)?(?:口径|精确单位|单位|公式|量纲)[^：:]{0,8}[：:]"),
+            ("成立前提", r"^(?:核心|隐含|非平凡)?(?:成立)?(?:前提|假设|适用条件)[^：:]{0,6}[：:]"),
+            ("失效边界", r"^(?:具体)?(?:失效|适用)?(?:边界|反例|局限|失效条件|失效场景)[^：:]{0,6}[：:]"),
+        )
+        sep, colon, end_dot = "；", "：", "。"
+
+    formatted: List[str] = []
+    for idx, val in enumerate(slots):
+        if not val:
+            continue
+        trimmed = val.rstrip(" ；;。.")
+        if idx < 3:
+            lbl, pat = meta[idx]
+            has_prefix = bool(re.match(pat, trimmed, flags=re.IGNORECASE))
+            formatted.append(trimmed if has_prefix else f"{lbl}{colon}{trimmed}")
+        else:
+            formatted.append(trimmed)
+
+    if not formatted:
+        return ""
+    joined = sep.join(formatted)
+    if joined[-1] not in ".。!！?？":
+        joined += end_dot
+    return joined
+
+
+def _apply_triad_to_node_dict(node: Dict[str, Any], raw_triad: Any, ctx: str, lang: str, warns: List[str]) -> None:
+    if raw_triad is None:
+        return
+    triad_prose = _compile_triad_text(raw_triad, ctx, lang, warns)
+    if not triad_prose:
+        return
+    existing = node.get("detail")
+    if isinstance(existing, str) and existing.strip():
+        base = existing.strip()
+        if triad_prose not in base:
+            if base[-1] not in ".。!！?？；;":
+                base += "." if str(lang or "zh").lower().startswith("en") else "。"
+            sep = " " if str(lang or "zh").lower().startswith("en") else ""
+            node["detail"] = f"{base}{sep}{triad_prose}"
+    else:
+        node["detail"] = triad_prose
+
+
 def _normalize_edge_obj(edge: Any, ctx: str, warns: List[str]) -> Any:
     if not isinstance(edge, dict):
         return edge
@@ -532,6 +738,8 @@ def _normalize_edge_obj(edge: Any, ctx: str, warns: List[str]) -> Any:
         out["relation"] = out.pop("rel")
     if "type" in out and "relation_type" not in out:
         out["relation_type"] = out.pop("type")
+    if "relation_type" in out:
+        out["relation_type"] = _normalize_relation_type(out["relation_type"], ctx, warns)
     if "dir" in out:
         dval = out.pop("dir")
         if dval in ("<->", "--"):
@@ -546,7 +754,13 @@ def _normalize_edge_obj(edge: Any, ctx: str, warns: List[str]) -> Any:
     return out
 
 
-def _extract_compact_node(raw_n: Any, ctx: str, default_id: Optional[str] = None) -> Dict[str, Any]:
+def _extract_compact_node(
+    raw_n: Any,
+    ctx: str,
+    default_id: Optional[str] = None,
+    lang: str = "zh",
+    warns: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     if not isinstance(raw_n, dict):
         raise ValueError(f"{ctx} must be a JSON object.")
     nid = raw_n.get("id", default_id)
@@ -562,6 +776,8 @@ def _extract_compact_node(raw_n: Any, ctx: str, default_id: Optional[str] = None
         node["english"] = en
     if "detail" in raw_n and raw_n["detail"] is not None:
         node["detail"] = raw_n["detail"]
+    if "triad" in raw_n and raw_n["triad"] is not None:
+        _apply_triad_to_node_dict(node, raw_n["triad"], ctx, lang, warns if warns is not None else [])
     if "analogy" in raw_n and raw_n["analogy"] is not None:
         node["analogy"] = raw_n["analogy"]
     lim = raw_n.get("analogy_limit") if "analogy_limit" in raw_n else raw_n.get("limit")
@@ -589,10 +805,12 @@ def _build_compact_edge(
     spec: Dict[str, Any],
     ctx: str,
     is_rel_to_anchor: bool,
+    warns: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     rel = spec.get("relation") if "relation" in spec else spec.get("rel", "")
     default_type = "other" if is_rel_to_anchor else "causes"
-    rtype = spec.get("relation_type") if "relation_type" in spec else spec.get("type", default_type)
+    raw_rtype = spec.get("relation_type") if "relation_type" in spec else spec.get("type", default_type)
+    rtype = _normalize_relation_type(raw_rtype, ctx, warns if warns is not None else [])
     dval = spec.get("dir")
     if dval is None:
         if is_rel_to_anchor:
@@ -636,20 +854,60 @@ def _build_compact_edge(
     return edge
 
 
-def _normalize_loops(raw_loops: Any, field_name: str) -> List[Dict[str, Any]]:
+def _normalize_loops(
+    raw_loops: Any,
+    field_name: str,
+    anchor_id: Optional[str] = None,
+    warns: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     if not isinstance(raw_loops, list):
         raise ValueError(f"{field_name} must be a list.")
+    wlist = warns if warns is not None else []
     out: List[Dict[str, Any]] = []
     for ci, item in enumerate(raw_loops):
         if isinstance(item, dict):
-            out.append(dict(item))
-        elif isinstance(item, (list, tuple)) and len(item) in (3, 4):
-            ce: Dict[str, Any] = {"from": item[0], "to": item[1], "kind": item[2]}
-            if len(item) == 4 and item[3] is not None:
-                ce["label"] = item[3]
+            ce = dict(item)
+            rk = ce.get("kind")
+            to_v = ce.get("to")
+            inferred = "anchor" if (anchor_id and isinstance(to_v, str) and to_v.strip() == anchor_id) else "cross_branch"
+            if rk is None:
+                ce["kind"] = inferred
+            elif isinstance(rk, str):
+                k_clean = re.sub(r"[\s\-]+", "_", rk.strip().lower())
+                if k_clean in VALID_CLOSURE_KINDS:
+                    ce["kind"] = k_clean
+                else:
+                    wlist.append(f"{field_name}[{ci}] normalized non-canonical loop kind {rk!r} to '{inferred}'.")
+                    ce["kind"] = inferred
+            out.append(ce)
+        elif isinstance(item, (list, tuple)) and len(item) == 3:
+            frm, to_v, third = item[0], item[1], item[2]
+            inferred = "anchor" if (anchor_id and isinstance(to_v, str) and to_v.strip() == anchor_id) else "cross_branch"
+            if isinstance(third, str) and third.strip() in VALID_CLOSURE_KINDS:
+                out.append({"from": frm, "to": to_v, "kind": third.strip()})
+            else:
+                ce = {"from": frm, "to": to_v, "kind": inferred}
+                if third is not None:
+                    ce["label"] = third
+                out.append(ce)
+        elif isinstance(item, (list, tuple)) and len(item) == 4:
+            frm, to_v, rk, lbl = item[0], item[1], item[2], item[3]
+            inferred = "anchor" if (anchor_id and isinstance(to_v, str) and to_v.strip() == anchor_id) else "cross_branch"
+            if isinstance(rk, str):
+                k_clean = re.sub(r"[\s\-]+", "_", rk.strip().lower())
+                if k_clean in VALID_CLOSURE_KINDS:
+                    kind_val: Any = k_clean
+                else:
+                    wlist.append(f"{field_name}[{ci}] normalized non-canonical loop kind {rk!r} to '{inferred}'.")
+                    kind_val = inferred
+            else:
+                kind_val = rk
+            ce = {"from": frm, "to": to_v, "kind": kind_val}
+            if lbl is not None:
+                ce["label"] = lbl
             out.append(ce)
         else:
-            raise ValueError(f"{field_name}[{ci}] must be an object or [from, to, kind, label] list.")
+            raise ValueError(f"{field_name}[{ci}] must be an object, [from, to, label], or [from, to, kind, label] list.")
     return out
 
 
@@ -700,12 +958,12 @@ def normalize_payload(
             raise ValueError("compact-1 payload requires 'root' object.")
         raw_slug = raw.get("slug")
         default_root_id = f"{safe_slug(raw_slug)}_root" if _is_nonempty_str(raw_slug) else "idx"
-        root_node = _extract_compact_node(root_raw, "root", default_id=default_root_id)
+        mode = raw.get("mode", "concept")
+        lang = raw.get("language") or raw.get("lang") or "zh"
+        root_node = _extract_compact_node(root_raw, "root", default_id=default_root_id, lang=lang, warns=warns)
         root_id = root_node["id"]
         slug_str = raw_slug.strip() if _is_nonempty_str(raw_slug) else safe_slug(root_node.get("label") or root_id)
         graph_id = raw["graph_id"].strip() if _is_nonempty_str(raw.get("graph_id")) else safe_slug(slug_str)
-        mode = raw.get("mode", "concept")
-        lang = raw.get("language") or raw.get("lang") or "zh"
 
         nodes: List[Dict[str, Any]] = [root_node]
         node_map: Dict[str, Dict[str, Any]] = {root_id: root_node}
@@ -718,19 +976,29 @@ def normalize_payload(
                 edges.append(e)
                 edge_keys.add(key)
 
+        def pair_already_linked(cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            cs, ct, cdir = cand.get("source"), cand.get("target"), cand.get("directed", True)
+            for e in edges:
+                es, et, edir = e.get("source"), e.get("target"), e.get("directed", True)
+                if es == cs and et == ct:
+                    return e
+                if (not cdir or not edir) and es == ct and et == cs:
+                    return e
+            return None
+
         bfs_ids: List[str] = []
         rel_list = raw.get("rel", [])
         if not isinstance(rel_list, list):
             raise ValueError("rel must be a list.")
         for ri, ritem in enumerate(rel_list):
-            n = _extract_compact_node(ritem, f"rel[{ri}]")
+            n = _extract_compact_node(ritem, f"rel[{ri}]", lang=lang, warns=warns)
             nid = n["id"]
             if nid in node_map:
                 raise ValueError(f"Duplicate node id: {nid}")
             nodes.append(n)
             node_map[nid] = n
             bfs_ids.append(nid)
-            add_edge_unique(_build_compact_edge(root_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True))
+            add_edge_unique(_build_compact_edge(root_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True, warns=warns))
 
         lanes_raw = raw.get("lanes", [])
         if not isinstance(lanes_raw, list):
@@ -747,7 +1015,7 @@ def normalize_payload(
                     raise ValueError(f"lanes[{li}].steps[{si}] must be a JSON object.")
                 if "use" in step:
                     continue
-                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]")
+                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]", lang=lang, warns=warns)
                 nid = n["id"]
                 if nid in node_map:
                     raise ValueError(f"Duplicate node id: {nid} (use {{\"use\": {nid!r}}} to share a node across lanes).")
@@ -768,7 +1036,8 @@ def normalize_payload(
             prev_id = ln_anchor
             ln_nids: List[str] = []
             for si, step in enumerate(ln.get("steps", [])):
-                if "use" in step:
+                is_use = "use" in step
+                if is_use:
                     uid = step["use"]
                     if not _is_nonempty_str(uid):
                         raise ValueError(f"lanes[{li}].steps[{si}].use must be a non-empty string.")
@@ -780,17 +1049,26 @@ def normalize_payload(
                 via_id = step.get("via", "").strip() if _is_nonempty_str(step.get("via")) else prev_id
                 if via_id not in node_map:
                     raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].via", via_id, list(node_map.keys())))
-                has_edge_spec = (
-                    "use" not in step
-                    or any(k in step for k in ("rel", "relation", "type", "relation_type", "dir", "via"))
-                    or not any(
-                        (e["source"] == via_id and e["target"] == nid) or (e["source"] == nid and e["target"] == via_id)
-                        for e in edges
+                cand_e = _build_compact_edge(via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False, warns=warns)
+                prior_e = pair_already_linked(cand_e) if is_use else None
+                if is_use and prior_e is not None:
+                    if (
+                        cand_e.get("relation")
+                        and prior_e.get("relation")
+                        and cand_e.get("relation") != prior_e.get("relation")
+                    ):
+                        warns.append(
+                            f"lanes[{li}].steps[{si}].use reused existing edge ({cand_e['source']} -> {cand_e['target']}); "
+                            f"kept primary relation '{prior_e.get('relation')}'."
+                        )
+                else:
+                    add_edge_unique(cand_e)
+                if is_use and nid in ln_nids:
+                    warns.append(
+                        f"lanes[{li}].steps[{si}].use skipped duplicate placement of '{nid}' within the same lane."
                     )
-                )
-                if has_edge_spec:
-                    add_edge_unique(_build_compact_edge(via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False))
-                ln_nids.append(nid)
+                else:
+                    ln_nids.append(nid)
                 if not is_flat:
                     prev_id = nid
             l_obj: Dict[str, Any] = {
@@ -815,7 +1093,9 @@ def normalize_payload(
                 add_edge_unique(ne)
 
         raw_loops = raw.get("loops") if "loops" in raw else raw.get("closure_edges", [])
-        closures = _normalize_loops(raw_loops, "loops" if "loops" in raw else "closure_edges")
+        closures = _normalize_loops(
+            raw_loops, "loops" if "loops" in raw else "closure_edges", anchor_id=root_id, warns=warns
+        )
 
         out_graph: Dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -857,6 +1137,13 @@ def normalize_payload(
         prev_set = set(prev_node_ids)
         if prev_graph is not None and focus_id not in prev_set:
             raise ValueError(_unknown_id_msg("focus", focus_id, prev_node_ids))
+        delta_lang = (
+            raw.get("language")
+            or raw.get("lang")
+            or (prev_graph.get("language") if isinstance(prev_graph, dict) else None)
+            or "zh"
+        )
+        prev_edges = list(prev_graph.get("edges", [])) if isinstance(prev_graph, dict) else []
 
         add_nodes: List[Dict[str, Any]] = []
         new_map: Dict[str, Dict[str, Any]] = {}
@@ -869,11 +1156,21 @@ def normalize_payload(
                 add_edges.append(e)
                 edge_keys.add(key)
 
+        def delta_pair_already_linked(cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            cs, ct, cdir = cand.get("source"), cand.get("target"), cand.get("directed", True)
+            for e in prev_edges + add_edges:
+                es, et, edir = e.get("source"), e.get("target"), e.get("directed", True)
+                if es == cs and et == ct:
+                    return e
+                if (not cdir or not edir) and es == ct and et == cs:
+                    return e
+            return None
+
         rel_list = raw.get("rel", [])
         if not isinstance(rel_list, list):
             raise ValueError("rel must be a list.")
         for ri, ritem in enumerate(rel_list):
-            n = _extract_compact_node(ritem, f"rel[{ri}]")
+            n = _extract_compact_node(ritem, f"rel[{ri}]", lang=delta_lang, warns=warns)
             nid = n["id"]
             if nid in new_map:
                 raise ValueError(f"Duplicate id in add_nodes: {nid}")
@@ -881,7 +1178,7 @@ def normalize_payload(
             n.setdefault("parent_id", focus_id)
             add_nodes.append(n)
             new_map[nid] = n
-            add_de_unique(_build_compact_edge(focus_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True))
+            add_de_unique(_build_compact_edge(focus_id, nid, ritem, f"rel[{ri}]", is_rel_to_anchor=True, warns=warns))
 
         lanes_raw = raw.get("lanes", [])
         if not isinstance(lanes_raw, list):
@@ -889,7 +1186,7 @@ def normalize_payload(
         for li, ln in enumerate(lanes_raw):
             if not isinstance(ln, dict):
                 raise ValueError(f"lanes[{li}] must be a JSON object.")
-            ltitle = ln.get("title") or "深入路径"
+            ltitle = ln.get("title") or ("Deepening Path" if str(delta_lang).lower().startswith("en") else "深入路径")
             steps = ln.get("steps", [])
             if not isinstance(steps, list):
                 raise ValueError(f"lanes[{li}].steps must be a list.")
@@ -898,7 +1195,7 @@ def normalize_payload(
                     raise ValueError(f"lanes[{li}].steps[{si}] must be a JSON object.")
                 if "use" in step:
                     continue
-                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]")
+                n = _extract_compact_node(step, f"lanes[{li}].steps[{si}]", lang=delta_lang, warns=warns)
                 nid = n["id"]
                 if nid in new_map:
                     raise ValueError(f"Duplicate id in add_nodes: {nid}")
@@ -911,7 +1208,7 @@ def normalize_payload(
         valid_set = set(valid_all)
         add_lanes: List[Dict[str, Any]] = []
         for li, ln in enumerate(lanes_raw):
-            ltitle = ln.get("title") or "深入路径"
+            ltitle = ln.get("title") or ("Deepening Path" if str(delta_lang).lower().startswith("en") else "深入路径")
             ln_anchor = ln.get("anchor") if "anchor" in ln else ln.get("anchor_id", focus_id)
             ln_anchor = ln_anchor.strip() if _is_nonempty_str(ln_anchor) else focus_id
             if prev_graph is not None and ln_anchor not in valid_set:
@@ -920,7 +1217,8 @@ def normalize_payload(
             prev_id = ln_anchor
             ln_nids = []
             for si, step in enumerate(ln.get("steps", [])):
-                if "use" in step:
+                is_use = "use" in step
+                if is_use:
                     uid = step["use"]
                     if not _is_nonempty_str(uid):
                         raise ValueError(f"lanes[{li}].steps[{si}].use must be a non-empty string.")
@@ -933,8 +1231,31 @@ def normalize_payload(
                 via_id = step.get("via", "").strip() if _is_nonempty_str(step.get("via")) else prev_id
                 if prev_graph is not None and via_id not in valid_set:
                     raise ValueError(_unknown_id_msg(f"lanes[{li}].steps[{si}].via", via_id, valid_all))
-                add_de_unique(_build_compact_edge(via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False))
-                ln_nids.append(nid)
+                cand_e = _build_compact_edge(
+                    via_id, nid, step, f"lanes[{li}].steps[{si}]", is_rel_to_anchor=False, warns=warns
+                )
+                prior_e = delta_pair_already_linked(cand_e) if is_use else None
+                if is_use and prior_e is not None:
+                    if (
+                        cand_e.get("relation")
+                        and prior_e.get("relation")
+                        and cand_e.get("relation") != prior_e.get("relation")
+                    ) or (
+                        cand_e.get("relation_type", "other") != prior_e.get("relation_type", "other")
+                        or cand_e.get("directed", True) != prior_e.get("directed", True)
+                    ):
+                        warns.append(
+                            f"lanes[{li}].steps[{si}].use reused existing edge ({cand_e['source']} -> {cand_e['target']}); "
+                            f"kept primary edge '{prior_e.get('relation', '')}'."
+                        )
+                else:
+                    add_de_unique(cand_e)
+                if is_use and nid in ln_nids:
+                    warns.append(
+                        f"lanes[{li}].steps[{si}].use skipped duplicate placement of '{nid}' within the same lane."
+                    )
+                else:
+                    ln_nids.append(nid)
                 if not is_flat:
                     prev_id = nid
             l_rec: Dict[str, Any] = {"title": ltitle, "anchor_id": ln_anchor, "node_ids": ln_nids}
@@ -954,7 +1275,10 @@ def normalize_payload(
                 add_de_unique(ne)
 
         raw_loops = raw.get("loops") if "loops" in raw else raw.get("add_closure_edges", [])
-        closures = _normalize_loops(raw_loops, "loops" if "loops" in raw else "add_closure_edges")
+        delta_root_anchor = prev_graph.get("root_id", focus_id) if isinstance(prev_graph, dict) else focus_id
+        closures = _normalize_loops(
+            raw_loops, "loops" if "loops" in raw else "add_closure_edges", anchor_id=delta_root_anchor, warns=warns
+        )
 
         out_delta: Dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -986,8 +1310,20 @@ def normalize_payload(
             out_delta["next_hops"] = _normalize_next_hops(raw_next, set_default_rec=True)
         return out_delta
 
-    # Standard v1.1 / v1.2 payload: normalize unambiguous from/to edge aliases in-place on a copy.
+    # Standard v1.1 / v1.2 payload: normalize unambiguous from/to/relation_type edge aliases & optional triad in-place on a copy.
     out_std = json.loads(json.dumps(raw, ensure_ascii=False))
+    std_lang = (
+        out_std.get("language")
+        or out_std.get("lang")
+        or (prev_graph.get("language") if isinstance(prev_graph, dict) else None)
+        or "zh"
+    )
+    for nf in ("nodes", "add_nodes"):
+        if isinstance(out_std.get(nf), list):
+            for idx, nd in enumerate(out_std[nf]):
+                if isinstance(nd, dict) and "triad" in nd:
+                    raw_tr = nd.pop("triad")
+                    _apply_triad_to_node_dict(nd, raw_tr, f"{nf}[{idx}]", std_lang, warns)
     for ef in ("edges", "add_edges", "extra_edges"):
         if isinstance(out_std.get(ef), list):
             out_std[ef] = [_normalize_edge_obj(e, f"{ef}[{idx}]", warns) for idx, e in enumerate(out_std[ef])]
@@ -1002,6 +1338,8 @@ def _lint_node_common(
     require_source: bool,
     errors: List[str],
     is_delta: bool = False,
+    lang: str = "zh",
+    warnings: Optional[List[str]] = None,
 ) -> Optional[str]:
     if not isinstance(node, dict):
         errors.append(f"{ctx_name} must be a JSON object.")
@@ -1012,6 +1350,12 @@ def _lint_node_common(
         nid_str = None
     else:
         nid_str = nid.strip()
+    if "triad" in node:
+        raw_tr = node.pop("triad")
+        try:
+            _apply_triad_to_node_dict(node, raw_tr, ctx_name, lang, warnings if warnings is not None else [])
+        except ValueError as exc:
+            errors.append(str(exc))
     label = node.get("label")
     summary = node.get("summary")
     if not _is_nonempty_str(label) or not _is_nonempty_str(summary):
@@ -1240,8 +1584,15 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
             if len(add_nodes) > 6:
                 errors.append(f"add_nodes has {len(add_nodes)} nodes; max 6 per round.")
             seen_ids = set()
+            delta_lang = (
+                data.get("language")
+                or (prev_data.get("language") if isinstance(prev_data, dict) else None)
+                or "zh"
+            )
             for idx, node in enumerate(add_nodes):
-                nid = _lint_node_common(node, f"add_nodes[{idx}]", require_source, errors, is_delta=True)
+                nid = _lint_node_common(
+                    node, f"add_nodes[{idx}]", require_source, errors, is_delta=True, lang=delta_lang, warnings=warnings
+                )
                 if nid:
                     if nid in seen_ids:
                         errors.append(f"Duplicate id in add_nodes: {nid}")
@@ -1276,14 +1627,23 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
         return errors, warnings
 
     require_source = data.get("mode") == "figure"
+    graph_lang = data.get("language") or "zh"
     node_map: Dict[str, Dict[str, Any]] = {}
     for idx, node in enumerate(nodes):
-        nid = _lint_node_common(node, f"nodes[{idx}]", require_source, errors, is_delta=False)
+        nid = _lint_node_common(
+            node, f"nodes[{idx}]", require_source, errors, is_delta=False, lang=graph_lang, warnings=warnings
+        )
         if nid:
             if nid in node_map:
                 errors.append(f"Duplicate node id: {nid}")
             else:
                 node_map[nid] = node
+    if require_source and int(data.get("round", 1)) == 1:
+        fig_nodes = [n for n in node_map.values() if n.get("source") == "figure"]
+        if fig_nodes and not any(_is_nonempty_str(n.get("source_ref")) for n in fig_nodes):
+            warnings.append(
+                "mode='figure' has source='figure' nodes without 'source_ref'; add figure locations (e.g. '右上角图例')."
+            )
 
     valid_ids = list(node_map.keys())
     root_id = data.get("root_id")
@@ -1488,7 +1848,8 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
             ):
                 raise ValueError(
                     f"Conflicting edge ({edge['source']} -> {edge['target']}): "
-                    "differs from existing edge on directed, relation_type, or relation."
+                    f"existing=({prev_e.get('relation', '')!r}, {prev_e.get('relation_type', 'other')!r}, {prev_e.get('directed', True)!r}) vs "
+                    f"new=({edge.get('relation', '')!r}, {edge.get('relation_type', 'other')!r}, {edge.get('directed', True)!r})."
                 )
         else:
             merged["edges"].append(edge)
