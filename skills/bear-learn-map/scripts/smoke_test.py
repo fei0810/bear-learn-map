@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.2.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.4.0.
 
 Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
 CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
@@ -163,7 +163,7 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
-    assert rs.RENDERER_VERSION == "1.3.2", f"Expected RENDERER_VERSION 1.3.2, got {rs.RENDERER_VERSION}"
+    assert rs.RENDERER_VERSION == "1.4.0", f"Expected RENDERER_VERSION 1.4.0, got {rs.RENDERER_VERSION}"
     assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
 
     ok, failures = rs.check_palette_contrast()
@@ -734,10 +734,35 @@ def test_image_flag_and_inheritance(home: Path, cwd: Path) -> None:
     huge_png = img_store / "huge_2m.png"
     huge_png.write_bytes(_make_png_bytes(860, 860, compress_level=0))
     assert huge_png.stat().st_size > 2 * 1024 * 1024
+    # Strict validator & --no-auto-resize reject > 2 MB
+    try:
+        rs.validate_raster_image(huge_png)
+        raise AssertionError("validate_raster_image must reject > 2 MB raw file")
+    except ValueError as exc:
+        assert "exceeds 2 MB" in str(exc)
     _assert_structured_error(
-        _run_cli(["--stdin", "--out-dir", str(home / "bad_huge"), "--image", str(huge_png)], cwd, home, json.dumps(_figure_graph())),
+        _run_cli(
+            ["--stdin", "--out-dir", str(home / "bad_huge_strict"), "--image", str(huge_png), "--no-auto-resize"],
+            cwd,
+            home,
+            json.dumps(_figure_graph()),
+        ),
         (2, 4),
+        "exceeds 2 mb",
     )
+    # Default --image auto-optimizes > 2 MB valid raster with warning and writes <= 2 MB source_figure
+    auto_huge_dir = home / "auto_huge_ok"
+    p_huge = _run_cli(
+        ["--stdin", "--out-dir", str(auto_huge_dir), "--image", str(huge_png), "--report"],
+        cwd,
+        home,
+        json.dumps(_figure_graph()),
+    )
+    assert p_huge.returncode == 0, f"Default auto-downscale on >2MB valid PNG failed: {p_huge.stdout} {p_huge.stderr}"
+    rep_huge = json.loads(p_huge.stdout)
+    assert any("Auto-optimized oversized image" in w for w in rep_huge.get("warnings", [])), rep_huge.get("warnings")
+    saved_fig = Path(rep_huge["figure_path"])
+    assert saved_fig.is_file() and saved_fig.stat().st_size <= rs.MAX_IMAGE_BYTES, saved_fig
 
 
 def test_multiround_28nodes_and_html(home: Path, cwd: Path) -> None:
@@ -1285,6 +1310,226 @@ def test_v132_triad_aliases_and_use_dedup(home: Path, cwd: Path) -> None:
     assert "without 'source_ref'" in wf and "triad expects 3 non-empty strings" in wf, wf
 
 
+def _make_two_page_pdf_bytes() -> bytes:
+    """Construct a standards-compliant 2-page vector PDF in pure Python stdlib (exact xref offsets, zero font deps)."""
+    s1 = b"0.97 0.96 0.94 rg 0 0 400 300 re f\n0.12 0.18 0.31 rg 36 60 140 180 re f\n"
+    s2 = (
+        b"0.98 0.97 0.95 rg 0 0 400 300 re f\n"
+        b"0.23 0.36 0.86 rg 40 150 130 100 re f\n"
+        b"0.04 0.48 0.43 rg 210 50 150 160 re f\n"
+    )
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Contents 4 0 R >>",
+        b"<< /Length " + str(len(s1)).encode("ascii") + b" >>\nstream\n" + s1 + b"endstream",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Contents 6 0 R >>",
+        b"<< /Length " + str(len(s2)).encode("ascii") + b" >>\nstream\n" + s2 + b"endstream",
+    ]
+    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = [0]
+    for idx, body in enumerate(objs, 1):
+        offsets.append(len(buf))
+        buf.extend(f"{idx} 0 obj\n".encode("ascii"))
+        buf.extend(body)
+        buf.extend(b"\nendobj\n")
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(buf)
+
+
+def test_v140_export_round_filter_pins_and_pdf(home: Path, cwd: Path) -> None:
+    """Verify v1.4.0 P0 (Markdown/SVG export + round filter), P1-A (figure coordinate pins/boxes), and P1-B (--pdf/--page/--crop)."""
+    pdf_dir = home / "v140_assets"
+    pdf_dir.mkdir(parents=True, exist_ok=True)
+    sample_pdf = pdf_dir / "two_page_diagram.pdf"
+    sample_pdf.write_bytes(_make_two_page_pdf_bytes())
+
+    # 1. PDF error boundaries: --pdf + --image conflict, invalid PDF header, and out-of-range --page
+    tiny_png = pdf_dir / "tiny.png"
+    tiny_png.write_bytes(_make_png_bytes(8, 8))
+    _assert_structured_error(
+        _run_cli(
+            ["--stdin", "--image", str(tiny_png), "--pdf", str(sample_pdf)],
+            cwd,
+            home,
+            json.dumps(_figure_graph()),
+        ),
+        4,
+        "not both",
+    )
+    fake_pdf = pdf_dir / "not_a_pdf.pdf"
+    fake_pdf.write_text("<html>not a pdf</html>", encoding="utf-8")
+    _assert_structured_error(
+        _run_cli(["--stdin", "--pdf", str(fake_pdf)], cwd, home, json.dumps(_figure_graph())),
+        4,
+        "%pdf-",
+    )
+    _assert_structured_error(
+        _run_cli(["--stdin", "--pdf", str(sample_pdf), "--page", "5"], cwd, home, json.dumps(_figure_graph())),
+        4,
+        "out of range",
+    )
+    _assert_structured_error(
+        _run_cli(["--stdin", "--crop", "10,10,90,90"], cwd, home, json.dumps(_figure_graph())),
+        4,
+        "requires --image or --pdf",
+    )
+
+    # 2. Round 1 figure map with --pdf --page 2 --crop + P1-A point pin, reversed bbox swap, and out-of-range pin drop + P0 --export-md
+    r1_fig = {
+        "format": "compact-1",
+        "slug": "v140-pdf-pin",
+        "mode": "figure",
+        "lang": "zh",
+        "question": "如何从双模块框图定位前馈与反馈回路？",
+        "root": {
+            "id": "ctrl_core",
+            "label": "双回路控制器",
+            "en": "Dual-Loop Controller",
+            "summary": "结合前馈快速响应与反馈稳态纠偏。",
+            "source": "figure",
+            "source_ref": "图中央蓝色主模块",
+            "pin": [28.5, 34.0],
+        },
+        "rel": [
+            {
+                "id": "fb_block",
+                "label": "反馈测量支路",
+                "summary": "采集输出误差抑制稳态漂移。",
+                "source_ref": "右下青色区域框",
+                "bbox": [90, 82, 52, 30],  # reversed coords -> should normalize to [52.0, 30.0, 90.0, 82.0] with warning
+                "rel": "误差回传",
+                "type": "supports",
+                "dir": "<-",
+            },
+            {
+                "id": "bad_pin_node",
+                "label": "越界坐标容错节点",
+                "summary": "测试非法 pin 仅告警不报错崩溃。",
+                "source": "figure",
+                "source_ref": "图外说明",
+                "pin": [160, -25],
+                "rel": "边界说明",
+                "type": "other",
+            },
+        ],
+        "lanes": [
+            {
+                "title": "闭环动态响应",
+                "steps": [
+                    {
+                        "id": "phase_lag",
+                        "label": "相位裕度约束",
+                        "summary": "环路延迟过大时负反馈退化为正反馈振荡。",
+                        "triad": [
+                            "相位裕度 PM = 180° + ∠L(jω_c)，工程常取 PM ≥ 45°",
+                            "线性时不变小信号近似且执行器未进入摆率饱和",
+                            "纯延迟 τ 满足 ω_c·τ ≥ PM（弧度）时闭环失稳起振",
+                        ],
+                        "source": "model",
+                        "unverified": ["经验工程裕度 45° 未查原图规范"],
+                        "rel": "稳定性判据",
+                        "type": "causes",
+                    }
+                ],
+            }
+        ],
+        "loops": [["phase_lag", "ctrl_core", "延迟上限反过来限制控制器增益"]],
+        "next": [
+            ["phase_lag", "核算纯延迟失稳阈值", "给定交越频率后如何计算最大允许延迟 τ？"],
+            ["fb_block", "拆解传感器噪声混叠", "测量高频噪声如何通过微分项放大？"],
+        ],
+    }
+    out_d = home / "v140_run"
+    md_r1 = out_d / "notes_r1.md"
+    p1 = _run_cli(
+        [
+            "--stdin", "--report",
+            "--out-dir", str(out_d),
+            "--pdf", str(sample_pdf), "--page", "2", "--crop", "5,5,95,95",
+            "--export-md", str(md_r1),
+        ],
+        cwd,
+        home,
+        stdin_data=json.dumps(r1_fig, ensure_ascii=False),
+    )
+    assert p1.returncode == 0, f"v1.4.0 R1 --pdf/--export-md failed: {p1.stdout} {p1.stderr}"
+    rep1 = json.loads(p1.stdout)
+    assert rep1.get("markdown_path") == str(md_r1.resolve()) and md_r1.is_file()
+    assert Path(rep1["figure_path"]).is_file()
+    w1 = " | ".join(rep1.get("warnings", []))
+    assert "swapped reversed pin" in w1 and "ignored out-of-range pin" in w1, w1
+
+    g1 = json.loads(Path(rep1["graph_path"]).read_text(encoding="utf-8"))
+    n_core = next(n for n in g1["nodes"] if n["id"] == "ctrl_core")
+    n_fb = next(n for n in g1["nodes"] if n["id"] == "fb_block")
+    n_bad = next(n for n in g1["nodes"] if n["id"] == "bad_pin_node")
+    assert n_core.get("pin") == [28.5, 34.0], n_core
+    assert n_fb.get("pin") == [52.0, 30.0, 90.0, 82.0] and n_fb.get("source") == "figure", n_fb
+    assert "pin" not in n_bad, f"Out-of-range pin should be dropped cleanly: {n_bad}"
+
+    html1 = Path(rep1["html_path"]).read_text(encoding="utf-8")
+    assert 'class="fig-spot"' in html1 and 'style="left:28.50%;top:34.00%"' in html1
+    assert 'class="fig-box"' in html1 and 'style="left:52.00%;top:30.00%;width:38.00%;height:52.00%"' in html1
+    assert 'class="fig-num"' in html1 and 'id="btn-copy-md"' in html1 and 'id="btn-dl-svg"' in html1
+    assert 'class="rnd-bar"' not in html1, "Round 1 must not show multi-round trajectory filter bar"
+    assert len(re.findall(r"<svg\b.*?</svg>", html1, flags=re.S)) == 1, "R1 HTML must contain exactly 1 <svg>"
+
+    # Standalone --markdown flag prints identical study notes
+    p_md_stdout = _run_cli(["--markdown", str(rep1["graph_path"])], cwd, home)
+    assert p_md_stdout.returncode == 0
+    md1_txt = md_r1.read_text(encoding="utf-8")
+    assert p_md_stdout.stdout == md1_txt
+    for expected_piece in ("# 双回路控制器 (Dual-Loop Controller)", "## 核心概念", "## 相关概念", "## 深入路径", "## 回扣与交汇", "## 下一步追问建议", "[待核验]"):
+        assert expected_piece in md1_txt, f"Missing {expected_piece!r} in exported Markdown:\n{md1_txt}"
+
+    # 3. Round 2 merge: inherits PDF figure + pins, renders .rnd-bar trajectory pills & data-round="2", keeps 2 input.vr & 2 <svg>
+    r2_delta = {
+        "focus": "phase_lag",
+        "lanes": [
+            {
+                "title": "纯延迟定量核算",
+                "steps": [
+                    {
+                        "id": "tau_max",
+                        "label": "最大允许纯延迟 τ_max",
+                        "summary": "τ_max = PM_rad / ω_c，交越频率越高对延迟越敏感。",
+                        "source": "model",
+                        "rel": "导出阈值",
+                        "type": "causes",
+                    }
+                ],
+            }
+        ],
+        "next": [
+            ["tau_max", "代入采样周期核算", "数字控制采样零阶保持器引入多少等效延迟？"],
+            ["fb_block", "回到反馈测量支路", "滤波时间常数如何折中噪声与相位滞后？"],
+        ],
+    }
+    md_r2 = out_d / "notes_r2.md"
+    p2 = _run_cli(
+        ["--stdin", "--merge", rep1["merge_handle"], "--export-md", str(md_r2), "--report"],
+        cwd,
+        home,
+        stdin_data=json.dumps(r2_delta, ensure_ascii=False),
+    )
+    assert p2.returncode == 0, f"v1.4.0 R2 failed: {p2.stdout} {p2.stderr}"
+    rep2 = json.loads(p2.stdout)
+    html2 = Path(rep2["html_path"]).read_text(encoding="utf-8")
+    assert 'class="rnd-bar"' in html2 and 'data-rnd="2"' in html2 and 'data-round="2"' in html2
+    assert 'class="fig-spot"' in html2 and 'class="fig-box"' in html2, "R2 must inherit figure hotspots"
+    assert len(re.findall(r'<input class="vr"', html2)) == 2, "R2 must keep exactly 2 input.vr tabs for check_layout.py"
+    assert len(re.findall(r"<svg\b.*?</svg>", html2, flags=re.S)) == 2, "R2 must keep exactly 2 <svg> elements"
+    md2_txt = md_r2.read_text(encoding="utf-8")
+    assert "第 2 轮新增" in md2_txt and "最大允许纯延迟 τ_max" in md2_txt, md2_txt
+
+
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
@@ -1299,6 +1544,7 @@ def main() -> int:
         test_image_flag_and_inheritance(home, cwd)
         test_v131_wrap_latex_and_fence_guards(home, cwd)
         test_v132_triad_aliases_and_use_dedup(home, cwd)
+        test_v140_export_round_filter_pins_and_pdf(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
         test_repo_examples_and_installer(home, cwd)

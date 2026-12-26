@@ -1,4 +1,4 @@
-# `bear-learn-map` 测试用例清单（v1.3.2）
+# `bear-learn-map` 测试用例清单（v1.4.0）
 
 ## 1. 触发范围与边界
 
@@ -27,7 +27,8 @@ python3 -B skills/bear-learn-map/scripts/smoke_test.py
 - `compact-1` Round 1 与 Compact Delta 无损归一化、共享节点 `use`、双向/反向边、无歧义 `from/to` 归一化提示、未知 `node_id` 严禁模糊改写并给 `difflib` 候选提示、13–20 汉字 `next_hops` 标题降级为警告；
 - `--report` 单次返回 `outline`、`round_html_path`、`round_svg_path`、`merge_handle`，默认不生成重复 `-overview.html`（`--emit-overview` 可显式开启）；
 - `merge_handle` 强校验、防跨图 `--merge latest` 误合并、`add_nodes`/`add_edges`/`add_closure_edges` 冲突拒绝；
-- `--image` 位图魔数校验、拒绝 SVG/HTML、`<= 512 KB` data URI 内嵌与 `> 512 KB` 相对路径降级、`graph.json` 零 base64、跨轮自动继承；
+- `--image` 位图魔数前置校验、拒绝 SVG/HTML、`> 2 MB` 高清位图默认自动缩放（`--no-auto-resize` 严格拦截）、`--pdf` 本地 PDF 指定页抽图与 `--crop` 百分比裁剪、`pin` 点锚/区域框归一化与越界安全降级、`<= 512 KB` data URI 内嵌与 `> 512 KB` 相对路径降级、`graph.json` 零 base64、跨轮自动继承；
+- `--export-md` / `--markdown` 无损结构化学习笔记导出、页内一键复制 Markdown / 下载独立带样式 SVG、多轮 `data-round` 演进轨迹筛选栏；
 - 5 轮 28 节点 8 层深度、双视图切换（含多轮 `--compact` 保留 `.seg` 与超长 18-CJK 面包屑防撞）、全节点无脚本 `<details>` 目录与 `#nd-<id>` 锚点、`--stdin` 零工作区污染、只读目录回落与失败原子不覆盖。
 
 ## 3. 样例渲染与浏览器截图（CI / 回归验收）
@@ -73,4 +74,4 @@ python3 -B skills/bear-learn-map/scripts/check_layout.py /tmp/bgt/kv/transformer
 - **DSH**：精炼正文 200–350 字 + 可点击 `round_html_path` 链接，`present` 声明 `round_html_path` / `round_svg_path`，`ask_user_question` 提供选项。
 - **Claude Code**：单条回复内完整交付 500–800 字导读 + `outline` + 本地路径；`AskUserQuestion` 可用时调用。
 - **Codex**：`quick_validate.py` 通过且 `agents/openai.yaml` 有效；完整交付导读 + `outline` + 本地路径，默认给 `[1]..[N]` 编号选项。
-- **分发与 Frontmatter**：`SKILL.md` 整段 `---` 之间 `< 480` 字符；隔离环境变量运行 `DSH_AGENTS_HOME=/tmp/... CLAUDE_CONFIG_DIR=/tmp/... CODEX_HOME=/tmp/... python3 -B install_offline.py` 与 `--verify-only` 通过（含 `LICENSE`、双份清单、三端逐文件 SHA-256 及 `plugin.json`/`SKILL.md`/`render_subgraph.py` 版本 `1.3.2` 一致）。
+- **分发与 Frontmatter**：`SKILL.md` 整段 `---` 之间 `< 480` 字符；隔离环境变量运行 `DSH_AGENTS_HOME=/tmp/... CLAUDE_CONFIG_DIR=/tmp/... CODEX_HOME=/tmp/... python3 -B install_offline.py` 与 `--verify-only` 通过（含 `LICENSE`、双份清单、三端逐文件 SHA-256 及 `plugin.json`/`SKILL.md`/`render_subgraph.py` 版本 `1.4.0` 一致）。

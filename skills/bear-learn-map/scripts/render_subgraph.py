@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.2.
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.4.0.
 Outputs:
   - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
   - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
@@ -10,8 +10,10 @@ Outputs:
   - <slug>-overview.svg   (pure-vector full-map archive in round >= 2)
   - <slug>-overview.html  (optional; emitted only when --emit-overview is passed)
   - graph.json            (idempotent accumulated state in out-of-tree user-data dir)
+  - --export-md <path>    (optional structured Markdown study notes file)
   - --report              (single-call validate + merge + render + JSON report with ASCII outline)
   - --outline             (pure-ASCII indented tree safe for CJK terminals)
+  - --markdown            (structured Markdown study notes to stdout)
   - --mermaid             (quoted, HTML-free Mermaid flowchart TD fallback)
 """
 
@@ -25,6 +27,8 @@ import html as html_lib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -32,7 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.3.2"
+RENDERER_VERSION = "1.4.0"
 ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
@@ -42,6 +46,8 @@ MAX_DEPTH_FOCUS = 4
 MAX_DEPTH_OVERVIEW = 7
 MAX_DEPTH_COMPACT = 2
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_RAW_IMAGE_INPUT_BYTES = 64 * 1024 * 1024
+MAX_PDF_INPUT_BYTES = 128 * 1024 * 1024
 INLINE_IMAGE_MAX_BYTES = 512 * 1024
 
 LEFT_RELATIONS = {"prerequisite", "generalizes", "part_of", "supports"}
@@ -237,6 +243,21 @@ def _atomic_write_bytes(path: Path, content: bytes) -> None:
         raise
 
 
+def _sniff_raster_magic(raw_head: bytes, display_name: str) -> Tuple[str, str]:
+    if raw_head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png", "image/png"
+    if raw_head[:3] == b"\xff\xd8\xff":
+        return "jpg", "image/jpeg"
+    if raw_head[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif", "image/gif"
+    if len(raw_head) >= 12 and raw_head[:4] == b"RIFF" and raw_head[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    raise ValueError(
+        f"Unsupported or unsafe image format in '{display_name}'; "
+        "expected PNG, JPEG, WebP, or GIF magic bytes (SVG/HTML/script files are rejected)."
+    )
+
+
 def validate_raster_image(img_path: Path) -> Tuple[bytes, str, str]:
     """Verify local raster image by magic bytes (PNG/JPEG/WebP/GIF, <= 2 MB; reject SVG/HTML/scripts)."""
     if not img_path.exists() or not img_path.is_file():
@@ -247,18 +268,333 @@ def validate_raster_image(img_path: Path) -> Tuple[bytes, str, str]:
     if size > MAX_IMAGE_BYTES:
         raise ValueError(f"Image file exceeds 2 MB limit ({size} bytes): {img_path}")
     raw = img_path.read_bytes()
-    if raw[:8] == b"\x89PNG\r\n\x1a\n":
-        return raw, "png", "image/png"
-    if raw[:3] == b"\xff\xd8\xff":
-        return raw, "jpg", "image/jpeg"
-    if raw[:6] in (b"GIF87a", b"GIF89a"):
-        return raw, "gif", "image/gif"
-    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-        return raw, "webp", "image/webp"
+    ext, mime = _sniff_raster_magic(raw[:16], img_path.name)
+    return raw, ext, mime
+
+
+def _parse_crop_box(crop_spec: Optional[str]) -> Optional[Tuple[float, float, float, float]]:
+    """Parse 'x1,y1,x2,y2' percentage crop box in [0, 100]."""
+    if crop_spec is None or not str(crop_spec).strip():
+        return None
+    parts = [p.strip() for p in str(crop_spec).split(",")]
+    if len(parts) != 4:
+        raise ValueError(f"Invalid --crop '{crop_spec}'; expected 4 comma-separated percentages 'x1,y1,x2,y2' in 0..100.")
+    try:
+        vals = [float(p) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"Invalid numeric values in --crop '{crop_spec}'; expected numbers in 0..100.") from exc
+    if any(not (0.0 <= v <= 100.0) for v in vals):
+        raise ValueError(f"--crop values {vals} out of range; expected 0..100 percentages.")
+    x1, y1, x2, y2 = vals
+    if x2 - x1 < 2.0 or y2 - y1 < 2.0:
+        raise ValueError(f"--crop region ({x1},{y1},{x2},{y2}) is too narrow; ensure x2-x1 >= 2 and y2-y1 >= 2.")
+    return (x1, y1, x2, y2)
+
+
+def _transform_raster_bytes(
+    raw: bytes,
+    ext: str,
+    mime: str,
+    crop_box: Optional[Tuple[float, float, float, float]] = None,
+    max_dim: int = 1600,
+) -> Tuple[bytes, str, str]:
+    """Crop and/or downscale valid raster bytes to <= MAX_IMAGE_BYTES using Pillow or macOS sips."""
+    import io
+
+    pil_err: Optional[Exception] = None
+    try:
+        from PIL import Image, ImageOps  # type: ignore
+
+        with Image.open(io.BytesIO(raw)) as im_in:
+            try:
+                im_in.seek(0)
+            except Exception:
+                pass
+            try:
+                im = ImageOps.exif_transpose(im_in)
+            except Exception:
+                im = im_in.copy()
+            else:
+                im = im.copy()
+
+        if crop_box is not None:
+            x1, y1, x2, y2 = crop_box
+            w, h = im.size
+            px1 = max(0, min(w - 1, int(round(w * x1 / 100.0))))
+            py1 = max(0, min(h - 1, int(round(h * y1 / 100.0))))
+            px2 = max(px1 + 1, min(w, int(round(w * x2 / 100.0))))
+            py2 = max(py1 + 1, min(h, int(round(h * y2 / 100.0))))
+            im = im.crop((px1, py1, px2, py2))
+
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+        for dim in (max_dim, 1280, 1024, 800):
+            work = im.copy()
+            if max(work.size) > dim:
+                work.thumbnail((dim, dim), resample)
+            if ext == "jpg" and work.mode in ("RGB", "L"):
+                buf = io.BytesIO()
+                work.save(buf, format="JPEG", quality=85, optimize=True)
+                data_b = buf.getvalue()
+                if len(data_b) <= MAX_IMAGE_BYTES:
+                    return data_b, "jpg", "image/jpeg"
+            else:
+                buf = io.BytesIO()
+                png_work = work if work.mode in ("RGB", "RGBA", "L", "LA", "P") else work.convert("RGBA")
+                png_work.save(buf, format="PNG", optimize=True)
+                data_b = buf.getvalue()
+                if len(data_b) <= MAX_IMAGE_BYTES:
+                    return data_b, "png", "image/png"
+
+            # Fallback to composited RGB JPEG if lossless PNG exceeds 2 MB
+            if work.mode in ("RGBA", "LA") or (work.mode == "P" and "transparency" in work.info):
+                rgba = work.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                rgb = bg
+            else:
+                rgb = work.convert("RGB")
+            for qual in (84, 72):
+                jbuf = io.BytesIO()
+                rgb.save(jbuf, format="JPEG", quality=qual, optimize=True)
+                jdata = jbuf.getvalue()
+                if len(jdata) <= MAX_IMAGE_BYTES:
+                    return jdata, "jpg", "image/jpeg"
+    except ImportError as exc:
+        pil_err = exc
+    except Exception as exc:
+        pil_err = exc
+
+    sips_bin = Path("/usr/bin/sips")
+    if crop_box is None and sips_bin.is_file():
+        with tempfile.TemporaryDirectory(prefix="bgt-img-") as td:
+            td_p = Path(td)
+            src_p = td_p / f"in.{ext}"
+            src_p.write_bytes(raw)
+            for dim in (max_dim, 1280, 1024):
+                for fmt, out_ext, out_mime, extra in (
+                    ("png", "png", "image/png", []),
+                    ("jpeg", "jpg", "image/jpeg", ["-s", "formatOptions", "82"]),
+                ):
+                    out_p = td_p / f"out_{dim}.{out_ext}"
+                    cmd = [str(sips_bin), "-Z", str(dim), "-s", "format", fmt] + extra + [str(src_p), "--out", str(out_p)]
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+                    if proc.returncode == 0 and out_p.is_file():
+                        sz = out_p.stat().st_size
+                        if 0 < sz <= MAX_IMAGE_BYTES:
+                            out_b = out_p.read_bytes()
+                            _sniff_raster_magic(out_b[:16], out_p.name)
+                            return out_b, out_ext, out_mime
+
+    if crop_box is not None and isinstance(pil_err, ImportError):
+        raise ValueError("--crop requires Python Pillow (PIL) when cropping raster images.")
+    detail = f" ({pil_err})" if pil_err else ""
     raise ValueError(
-        f"Unsupported or unsafe image format in '{img_path.name}'; "
-        "expected PNG, JPEG, WebP, or GIF magic bytes (SVG/HTML/script files are rejected)."
+        f"Image exceeds 2 MB limit ({len(raw)} bytes) and automatic downscaling failed or no local resizer (Pillow/sips) is available{detail}."
     )
+
+
+def prepare_raster_image(
+    img_path: Path,
+    allow_resize: bool = True,
+    crop_box: Optional[Tuple[float, float, float, float]] = None,
+    max_dim: int = 1600,
+) -> Tuple[bytes, str, str, List[str]]:
+    """Verify magic bytes first; auto-downscale oversized (> 2 MB) valid rasters and/or crop when requested."""
+    if not img_path.exists() or not img_path.is_file():
+        raise ValueError(f"Image file not found or not a regular file: {img_path}")
+    size = img_path.stat().st_size
+    if size <= 0:
+        raise ValueError(f"Image file is empty: {img_path}")
+    if size > MAX_RAW_IMAGE_INPUT_BYTES:
+        raise ValueError(f"Image file exceeds 64 MB safety cap ({size} bytes): {img_path}")
+    with img_path.open("rb") as fh:
+        head = fh.read(16)
+    ext, mime = _sniff_raster_magic(head, img_path.name)
+    if size > MAX_IMAGE_BYTES and not allow_resize:
+        raise ValueError(f"Image file exceeds 2 MB limit ({size} bytes): {img_path}")
+    raw = img_path.read_bytes()
+    if size <= MAX_IMAGE_BYTES and crop_box is None:
+        return raw, ext, mime, []
+    out_b, out_ext, out_mime = _transform_raster_bytes(raw, ext, mime, crop_box=crop_box, max_dim=max_dim)
+    warns: List[str] = []
+    if size > MAX_IMAGE_BYTES:
+        warns.append(
+            f"Auto-optimized oversized image '{img_path.name}' ({size} B -> {len(out_b)} B) to fit <= 2 MB cap."
+        )
+    return out_b, out_ext, out_mime, warns
+
+
+class _PdfPageRangeError(ValueError):
+    """Raised when the requested 1-based PDF page number exceeds document page count."""
+
+
+def extract_pdf_page_png(
+    pdf_path: Path,
+    page_num: int = 1,
+    crop_box: Optional[Tuple[float, float, float, float]] = None,
+    max_dim: int = 1600,
+) -> Tuple[bytes, str, str, List[str]]:
+    """Rasterize a single 1-based PDF page (with optional 0..100 percentage crop) to PNG/JPEG <= 2 MB."""
+    if not isinstance(page_num, int) or isinstance(page_num, bool) or page_num < 1:
+        raise ValueError(f"--page must be a positive 1-based integer (got {page_num!r}).")
+    if not pdf_path.exists() or not pdf_path.is_file():
+        raise ValueError(f"PDF file not found or not a regular file: {pdf_path}")
+    size = pdf_path.stat().st_size
+    if size <= 0:
+        raise ValueError(f"PDF file is empty: {pdf_path}")
+    if size > MAX_PDF_INPUT_BYTES:
+        raise ValueError(f"PDF file exceeds 128 MB safety cap ({size} bytes): {pdf_path}")
+    with pdf_path.open("rb") as fh:
+        head = fh.read(1024)
+    if b"%PDF-" not in head:
+        raise ValueError(f"Invalid or unsafe PDF file '{pdf_path.name}'; missing '%PDF-' magic header.")
+
+    warns: List[str] = []
+    raw_png: Optional[bytes] = None
+    already_cropped = False
+    backend_errors: List[str] = []
+
+    # 1. PyMuPDF (fitz) — supports vector-space clip before rasterization for maximum sharpness
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(str(pdf_path))
+        try:
+            total = len(doc)
+            if page_num > total:
+                raise _PdfPageRangeError(
+                    f"PDF page {page_num} out of range for '{pdf_path.name}' (document has {total} page(s))."
+                )
+            page = doc[page_num - 1]
+            rect = page.rect
+            clip = None
+            target_w, target_h = rect.width, rect.height
+            if crop_box is not None:
+                x1, y1, x2, y2 = crop_box
+                clip = fitz.Rect(
+                    rect.x0 + rect.width * x1 / 100.0,
+                    rect.y0 + rect.height * y1 / 100.0,
+                    rect.x0 + rect.width * x2 / 100.0,
+                    rect.y0 + rect.height * y2 / 100.0,
+                )
+                target_w, target_h = max(1.0, clip.width), max(1.0, clip.height)
+                already_cropped = True
+            longest = max(1.0, target_w, target_h)
+            zoom = min(3.5, max(1.5, float(max_dim) / longest))
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+            raw_png = pix.tobytes("png")
+        finally:
+            doc.close()
+    except _PdfPageRangeError:
+        raise
+    except ImportError:
+        pass
+    except Exception as exc:
+        backend_errors.append(f"fitz: {exc}")
+
+    # 2. pypdfium2
+    if raw_png is None:
+        try:
+            import io
+            import pypdfium2 as pdfium  # type: ignore
+
+            pdf = pdfium.PdfDocument(str(pdf_path))
+            try:
+                total = len(pdf)
+                if page_num > total:
+                    raise _PdfPageRangeError(
+                        f"PDF page {page_num} out of range for '{pdf_path.name}' (document has {total} page(s))."
+                    )
+                page = pdf[page_num - 1]
+                pw, ph = page.get_size()
+                scale = min(3.5, max(1.6, float(max_dim) / max(1.0, pw, ph)))
+                if crop_box is not None:
+                    scale = min(4.0, scale * 1.4)
+                bitmap = page.render(scale=scale)
+                pil_im = bitmap.to_pil()
+                buf = io.BytesIO()
+                pil_im.save(buf, format="PNG")
+                raw_png = buf.getvalue()
+            finally:
+                try:
+                    pdf.close()
+                except Exception:
+                    pass
+        except _PdfPageRangeError:
+            raise
+        except ImportError:
+            pass
+        except Exception as exc:
+            backend_errors.append(f"pypdfium2: {exc}")
+
+    # 3. Poppler pdftoppm
+    if raw_png is None:
+        pdftoppm_bin = shutil.which("pdftoppm")
+        if pdftoppm_bin:
+            with tempfile.TemporaryDirectory(prefix="bgt-pdf-") as td:
+                out_prefix = Path(td) / "page"
+                dpi = "200" if crop_box is not None else "150"
+                cmd = [
+                    pdftoppm_bin, "-png", "-r", dpi,
+                    "-f", str(page_num), "-l", str(page_num),
+                    "-singlefile", str(pdf_path), str(out_prefix),
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+                out_png = Path(f"{out_prefix}.png")
+                if proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 0:
+                    raw_png = out_png.read_bytes()
+                else:
+                    err_s = (proc.stderr or proc.stdout or "").strip()
+                    if "Wrong page range" in err_s or "last page" in err_s.lower():
+                        raise _PdfPageRangeError(
+                            f"PDF page {page_num} out of range for '{pdf_path.name}' ({err_s})."
+                        )
+                    backend_errors.append(f"pdftoppm: {err_s or f'rc={proc.returncode}'}")
+
+    # 4. Ghostscript gs
+    if raw_png is None:
+        gs_bin = shutil.which("gs")
+        if gs_bin:
+            with tempfile.TemporaryDirectory(prefix="bgt-gs-") as td:
+                out_png = Path(td) / "page.png"
+                dpi = "200" if crop_box is not None else "150"
+                cmd = [
+                    gs_bin, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET",
+                    "-sDEVICE=png16m", f"-r{dpi}",
+                    f"-dFirstPage={page_num}", f"-dLastPage={page_num}",
+                    f"-sOutputFile={out_png}", str(pdf_path),
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+                if proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 0:
+                    raw_png = out_png.read_bytes()
+                else:
+                    err_s = (proc.stderr or proc.stdout or "").strip()
+                    backend_errors.append(f"gs: {err_s or f'rc={proc.returncode}'}")
+
+    # 5. macOS sips fallback (page 1 only)
+    if raw_png is None and page_num == 1 and Path("/usr/bin/sips").is_file():
+        with tempfile.TemporaryDirectory(prefix="bgt-sips-pdf-") as td:
+            out_png = Path(td) / "page1.png"
+            cmd = ["/usr/bin/sips", "-s", "format", "png", "-Z", str(max_dim), str(pdf_path), "--out", str(out_png)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            if proc.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 0:
+                raw_png = out_png.read_bytes()
+            else:
+                backend_errors.append(f"sips: {(proc.stderr or proc.stdout or '').strip()}")
+
+    if raw_png is None:
+        detail = f" Backend errors: {'; '.join(backend_errors)}" if backend_errors else ""
+        raise ValueError(
+            f"Unable to rasterize page {page_num} of '{pdf_path.name}' "
+            f"(no working local PDF backend found; tried pymupdf/fitz, pypdfium2, pdftoppm, gs).{detail}"
+        )
+
+    ext, mime = _sniff_raster_magic(raw_png[:16], f"{pdf_path.name}#page={page_num}")
+    rem_crop = None if already_cropped else crop_box
+    if len(raw_png) > MAX_IMAGE_BYTES or rem_crop is not None:
+        out_b, out_ext, out_mime = _transform_raster_bytes(raw_png, ext, mime, crop_box=rem_crop, max_dim=max_dim)
+        return out_b, out_ext, out_mime, warns
+    return raw_png, ext, mime, warns
 
 
 def _char_em(ch: str) -> float:
@@ -754,6 +1090,64 @@ def _normalize_edge_obj(edge: Any, ctx: str, warns: List[str]) -> Any:
     return out
 
 
+def _normalize_pin(raw_pin: Any, ctx: str, warns: List[str]) -> Optional[List[float]]:
+    """Normalize optional figure percentage anchor [x, y] or region box [x1, y1, x2, y2] in [0, 100]."""
+    if raw_pin is None or raw_pin == []:
+        return None
+    if not isinstance(raw_pin, (list, tuple)) or len(raw_pin) not in (2, 4):
+        warns.append(f"{ctx} ignored malformed pin {raw_pin!r}; expected [x, y] or [x1, y1, x2, y2] in 0..100.")
+        return None
+    vals: List[float] = []
+    clamped = False
+    for v in raw_pin:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            warns.append(f"{ctx} ignored non-numeric pin {raw_pin!r}; expected numbers in 0..100.")
+            return None
+        fv = float(v)
+        if not (-1e9 < fv < 1e9) or fv < -2.0 or fv > 102.0:
+            warns.append(f"{ctx} ignored out-of-range pin {raw_pin!r}; expected 0..100 percentages.")
+            return None
+        if fv < 0.0:
+            fv = 0.0
+            clamped = True
+        elif fv > 100.0:
+            fv = 100.0
+            clamped = True
+        vals.append(round(fv, 2))
+    if clamped:
+        warns.append(f"{ctx} clamped pin {raw_pin!r} into [0, 100].")
+    if len(vals) == 4:
+        x1, y1, x2, y2 = vals
+        if x1 > x2:
+            x1, x2 = x2, x1
+            warns.append(f"{ctx} swapped reversed pin x-coordinates ({vals[0]} > {vals[2]}).")
+        if y1 > y2:
+            y1, y2 = y2, y1
+            warns.append(f"{ctx} swapped reversed pin y-coordinates ({vals[1]} > {vals[3]}).")
+        if abs(x2 - x1) < 0.5 and abs(y2 - y1) < 0.5:
+            return [round((x1 + x2) / 2.0, 2), round((y1 + y2) / 2.0, 2)]
+        return [x1, y1, x2, y2]
+    return vals
+
+
+def _apply_pin_aliases_to_node_dict(node: Dict[str, Any], raw_src: Dict[str, Any], ctx: str, warns: List[str]) -> None:
+    raw_pin = None
+    for k in ("pin", "source_pin", "bbox"):
+        if k in raw_src and raw_src[k] is not None:
+            raw_pin = raw_src[k]
+            break
+    for alias in ("source_pin", "bbox"):
+        node.pop(alias, None)
+    if raw_pin is not None:
+        norm_p = _normalize_pin(raw_pin, ctx, warns)
+        if norm_p is not None:
+            node["pin"] = norm_p
+        else:
+            node.pop("pin", None)
+    elif "pin" in node and node["pin"] is None:
+        node.pop("pin", None)
+
+
 def _extract_compact_node(
     raw_n: Any,
     ctx: str,
@@ -766,6 +1160,7 @@ def _extract_compact_node(
     nid = raw_n.get("id", default_id)
     if not _is_nonempty_str(nid):
         raise ValueError(f"{ctx} missing non-empty string id.")
+    wlist = warns if warns is not None else []
     node: Dict[str, Any] = {"id": nid.strip()}
     if "label" in raw_n:
         node["label"] = raw_n["label"]
@@ -777,16 +1172,17 @@ def _extract_compact_node(
     if "detail" in raw_n and raw_n["detail"] is not None:
         node["detail"] = raw_n["detail"]
     if "triad" in raw_n and raw_n["triad"] is not None:
-        _apply_triad_to_node_dict(node, raw_n["triad"], ctx, lang, warns if warns is not None else [])
+        _apply_triad_to_node_dict(node, raw_n["triad"], ctx, lang, wlist)
     if "analogy" in raw_n and raw_n["analogy"] is not None:
         node["analogy"] = raw_n["analogy"]
     lim = raw_n.get("analogy_limit") if "analogy_limit" in raw_n else raw_n.get("limit")
     if lim is not None:
         node["analogy_limit"] = lim
+    _apply_pin_aliases_to_node_dict(node, raw_n, ctx, wlist)
     if "source" in raw_n:
         node["source"] = raw_n["source"]
     else:
-        node["source"] = "figure" if _is_nonempty_str(raw_n.get("source_ref")) else "model"
+        node["source"] = "figure" if (_is_nonempty_str(raw_n.get("source_ref")) or "pin" in node) else "model"
     if "source_ref" in raw_n and raw_n["source_ref"] is not None:
         node["source_ref"] = raw_n["source_ref"]
     uv = raw_n.get("unverified_claims") if "unverified_claims" in raw_n else raw_n.get("unverified")
@@ -1321,9 +1717,12 @@ def normalize_payload(
     for nf in ("nodes", "add_nodes"):
         if isinstance(out_std.get(nf), list):
             for idx, nd in enumerate(out_std[nf]):
-                if isinstance(nd, dict) and "triad" in nd:
-                    raw_tr = nd.pop("triad")
-                    _apply_triad_to_node_dict(nd, raw_tr, f"{nf}[{idx}]", std_lang, warns)
+                if isinstance(nd, dict):
+                    if "triad" in nd:
+                        raw_tr = nd.pop("triad")
+                        _apply_triad_to_node_dict(nd, raw_tr, f"{nf}[{idx}]", std_lang, warns)
+                    if any(k in nd for k in ("pin", "source_pin", "bbox")):
+                        _apply_pin_aliases_to_node_dict(nd, dict(nd), f"{nf}[{idx}]", warns)
     for ef in ("edges", "add_edges", "extra_edges"):
         if isinstance(out_std.get(ef), list):
             out_std[ef] = [_normalize_edge_obj(e, f"{ef}[{idx}]", warns) for idx, e in enumerate(out_std[ef])]
@@ -1356,6 +1755,8 @@ def _lint_node_common(
             _apply_triad_to_node_dict(node, raw_tr, ctx_name, lang, warnings if warnings is not None else [])
         except ValueError as exc:
             errors.append(str(exc))
+    if any(k in node for k in ("pin", "source_pin", "bbox")):
+        _apply_pin_aliases_to_node_dict(node, dict(node), ctx_name, warnings if warnings is not None else [])
     label = node.get("label")
     summary = node.get("summary")
     if not _is_nonempty_str(label) or not _is_nonempty_str(summary):
@@ -1801,10 +2202,13 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
         node_copy["added_in_round"] = new_round
         if nid in node_map:
             existing_n = node_map[nid]
-            for fld in ("label", "summary", "detail", "english", "source", "source_ref"):
+            for fld in ("label", "summary", "detail", "english", "source", "source_ref", "pin"):
                 old_v = existing_n.get(fld)
                 new_v = node_copy.get(fld)
                 if new_v and old_v != new_v:
+                    if fld == "pin" and not old_v:
+                        existing_n["pin"] = new_v
+                        continue
                     raise ValueError(
                         f"Conflicting node id '{nid}' on field '{fld}': {old_v!r} vs {new_v!r}"
                     )
@@ -2398,6 +2802,11 @@ def _build_svg_style() -> str:
         ".bgt .edge.is-dim,.bgt .rail.is-dim,.bgt .edge-pill.is-dim{opacity:.22}\n"
         ".bgt .node.is-dim .card{stroke-opacity:.4;filter:none}\n"
         ".bgt .node.is-dim .hero{filter:none}\n"
+        ".bgt .edge.is-round-dim,.bgt .rail.is-round-dim,.bgt .edge-pill.is-round-dim,.bgt .clo-row.is-round-dim{opacity:.18}\n"
+        ".bgt .node.is-round-dim{opacity:.42}\n"
+        ".bgt .node.is-round-dim.is-sel{opacity:1}\n"
+        ".bgt .node.is-round-hit .card{stroke:var(--c0);stroke-width:2.3}\n"
+        ".bgt .node.is-round-hit .hero{stroke:var(--c0);stroke-width:2.8}\n"
         ".bgt .node,.bgt .edge,.bgt .rail,.bgt .edge-pill{transition:opacity .15s ease}"
     )
 
@@ -2736,9 +3145,10 @@ def render_svg_and_layout(
         if node.get("unverified_claims"):
             tip += "\n[" + T["unverified"] + "] " + "; ".join(node["unverified_claims"])
         acls = f" ac{ac}" if ac is not None else ""
+        n_rnd = int(node.get("added_in_round", 1))
         g = [
             f'<a href="#nd-{esc(nid)}" class="node-a" tabindex="-1">',
-            f'<g class="node{acls}" data-id="{esc(nid)}" tabindex="0" role="button" aria-label="{esc(node["label"])}">',
+            f'<g class="node{acls}" data-id="{esc(nid)}" data-round="{n_rnd}" tabindex="0" role="button" aria-label="{esc(node["label"])}">',
             f"<title>{esc(tip)}</title>",
         ]
         card_cls = "card step" if kind == "step" else "card"
@@ -2845,9 +3255,10 @@ def render_svg_and_layout(
     hero_tip = hero_node["label"] + "\n" + hero_node["summary"]
     if hero_node.get("source_ref"):
         hero_tip += f"\n[{T['src_loc']}] {hero_node['source_ref']}"
+    hero_rnd = int(hero_node.get("added_in_round", 1))
     hg = [
         f'<a href="#nd-{esc(anchor_id)}" class="node-a" tabindex="-1">',
-        f'<g class="node" data-id="{esc(anchor_id)}" tabindex="0" role="button" aria-label="{esc(hero_node["label"])}">',
+        f'<g class="node" data-id="{esc(anchor_id)}" data-round="{hero_rnd}" tabindex="0" role="button" aria-label="{esc(hero_node["label"])}">',
         f"<title>{esc(hero_tip)}</title>",
         f'<rect class="hero" x="{_fmt(hero_x)}" y="{_fmt(hero_y)}" width="{hero_w}" height="{hero_h}" rx="20" filter="url(#sh)"/>',
     ]
@@ -3312,6 +3723,16 @@ body{{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans 
 .kicker{{font-size:12px;letter-spacing:.08em;color:var(--muted);font-weight:600}}
 h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em}}
 .q{{margin:4px 0 0;color:var(--muted);font-size:13px}}
+.top-ctrl{{display:flex;align-items:center;gap:8px;flex-wrap:wrap}}
+.act-bar{{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}}
+.act-btn{{padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s}}
+.act-btn:hover,.act-btn:focus-visible{{border-color:var(--accent);color:var(--accent);outline:none}}
+.rnd-bar{{margin:0 auto 12px;padding:7px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);display:flex;align-items:center;gap:6px;flex-wrap:wrap}}
+.rnd-lbl{{font-size:12px;font-weight:700;color:var(--muted);margin-right:4px;letter-spacing:.04em}}
+.rnd-pill{{padding:3px 11px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:border-color .15s,background .15s,color .15s}}
+.rnd-pill:hover,.rnd-pill:focus-visible{{border-color:var(--accent);outline:none}}
+.rnd-pill.on{{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}}
+.more-item.is-round-dim,.nd-card.is-round-dim{{opacity:.45}}
 .vr{{position:absolute;opacity:0;pointer-events:none}}
 .seg{{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px;background:var(--card)}}
 .seg label{{padding:6px 16px;border:1px solid transparent;border-radius:999px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;user-select:none}}
@@ -3319,15 +3740,29 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .vr:focus-visible ~ .top .seg{{outline:2px solid var(--accent)}}
 .stage{{margin:0 auto}}.view{{margin:0 auto}}
 .src-fig{{margin:0 auto 14px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:18px;display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(220px,1fr);gap:16px;align-items:center}}
-.src-fig.no-pins{{grid-template-columns:1fr}}
-.src-fig img{{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0 auto;border-radius:10px;border:1px solid var(--line)}}
+.src-fig.no-pins{{grid-template-columns:minmax(0,1fr)}}
+.src-fig-wrap{{display:block;width:100%;min-width:0;text-align:center}}
+.src-fig-stage{{position:relative;display:inline-block;max-width:100%;min-width:0;line-height:0;vertical-align:middle}}
+.src-fig img{{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0;border-radius:10px;border:1px solid var(--line)}}
+.fig-spot{{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;line-height:1;text-decoration:none;cursor:pointer;z-index:2;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}}
+.fig-spot:hover,.fig-spot:focus-visible{{transform:translate(-50%,-50%) scale(1.14);background:var(--accent);outline:none;z-index:4}}
+.fig-spot.on{{transform:translate(-50%,-50%) scale(1.2);background:var(--clo);box-shadow:0 0 0 4px rgba(109,40,217,.32),0 2px 8px rgba(0,0,0,.4);z-index:5}}
+.fig-box{{position:absolute;border:2px solid var(--accent);border-radius:6px;background:rgba(59,91,219,.09);box-shadow:0 0 0 1.5px rgba(255,255,255,.86);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}}
+.fig-box > span{{position:absolute;top:-10px;left:-10px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}}
+.fig-box:hover,.fig-box:focus-visible{{border-color:var(--clo);background:rgba(109,40,217,.12);outline:none;z-index:3}}
+.fig-box.on{{border-color:var(--clo);border-width:2.5px;background:rgba(109,40,217,.16);box-shadow:0 0 0 3px rgba(109,40,217,.26),0 0 0 1.5px rgba(255,255,255,.9);z-index:4}}
+.fig-box.on > span{{background:var(--clo)}}
+.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){{opacity:.46}}
 .src-fig figcaption{{font-size:12.5px;color:var(--muted)}}
 .src-fig-title{{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);margin-bottom:8px}}
 .fig-pins{{display:flex;flex-wrap:wrap;gap:6px}}
-.fig-pin{{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:12px;cursor:pointer}}
+.fig-pin{{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:12px;cursor:pointer;transition:border-color .15s,box-shadow .15s}}
 .fig-pin:hover,.fig-pin:focus-visible{{border-color:var(--accent);outline:none}}
+.fig-pin.on{{border-color:var(--clo);box-shadow:0 0 0 1.5px var(--clo) inset}}
+.fig-num{{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--onaccent);font-style:normal;font-size:10.5px;font-weight:750;line-height:1}}
+.fig-pin.on .fig-num{{background:var(--clo)}}
 .fig-pin span{{color:var(--muted);font-size:11px}}
-@media (max-width:780px){{.src-fig{{grid-template-columns:1fr}}}}
+@media (max-width:780px){{.src-fig{{grid-template-columns:minmax(0,1fr)}}}}
 .more-nodes,.all-nodes{{margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px}}
 .more-nodes summary,.all-nodes > summary{{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink)}}
 .more-list{{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}}
@@ -3370,8 +3805,8 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .hop span{{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)}}
 .hop em{{font-style:normal;font-size:11px;font-weight:700;color:var(--onaccent);background:var(--accent);padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}}
 .hop.on{{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}}
-@media (max-width:760px){{.stage{{overflow-x:auto}}.stage svg{{min-width:860px}}}}
-.compact .top-title{{display:none}}.compact .top.no-seg{{display:none}}.compact .top{{justify-content:flex-end;margin-bottom:8px}}
+@media (max-width:760px){{.view{{overflow-x:auto}}.view svg{{min-width:860px}}}}
+.compact .top-title,.compact .act-bar,.compact .rnd-bar{{display:none}}.compact .top.no-seg{{display:none}}.compact .top{{justify-content:flex-end;margin-bottom:8px}}
 .compact .page{{padding:0}}.compact .lower{{margin-top:8px}}.compact .hint{{display:none}}
 .compact .panel{{padding:12px 14px}}.compact .d-sum{{font-size:13px}}
 """.strip()
@@ -3431,16 +3866,25 @@ def render_html(
             "kicker": kicker,
             "unverified": n.get("unverified_claims", []),
             "source_ref": n.get("source_ref", ""),
+            "round": int(n.get("added_in_round", 1)),
             "prompt": hop_q.get(nid, synth_q),
         }
 
     anchor = payload[meta["anchor_id"]]
     title_txt = node_map[data.get("root_id", meta["anchor_id"])]["label"] if len(views) > 1 else anchor["label"]
     rnd = int(data.get("round", 1))
+    md_notes_txt = render_markdown_notes(data)
     L = {
         "kicker": (f"知识地图 · 第 {rnd} 轮" if lang != "en" else f"Knowledge map · Round {rnd}"),
         "copy": "复制追问" if lang != "en" else "Copy question",
         "done": "已复制" if lang != "en" else "Copied",
+        "copy_md": "复制笔记" if lang != "en" else "Copy Markdown",
+        "done_md": "已复制笔记" if lang != "en" else "Copied notes",
+        "dl_svg": "下载 SVG" if lang != "en" else "Download SVG",
+        "rnd_lbl": "轮次轨迹" if lang != "en" else "Round history",
+        "rnd_all": "全部 ({n})" if lang != "en" else "All ({n})",
+        "rnd_1": "第 1 轮 ({n})" if lang != "en" else "Round 1 ({n})",
+        "rnd_n": "第 {r} 轮新增 ({n})" if lang != "en" else "+Round {r} ({n})",
         "next": "接下来想了解哪个" if lang != "en" else "WHAT TO EXPLORE NEXT",
         "hint": "点击图中任意卡片查看详情，再复制追问发给助手即可继续。"
         if lang != "en"
@@ -3507,8 +3951,9 @@ def render_html(
             )
             src_part = f" · {L['src_loc']}: {ov['source_ref']}" if ov.get("source_ref") else ""
             meta_txt = (f"{ov['group']} · {T['from'].format(x=ov['from_label'])}" if ov.get("group") else "") + src_part
+            ov_rnd = int(node_map.get(ov["id"], {}).get("added_in_round", 1))
             cards_h.append(
-                f'<li><button class="more-item" type="button" data-node="{esc(ov["id"])}">'
+                f'<li><button class="more-item" type="button" data-node="{esc(ov["id"])}" data-round="{ov_rnd}">'
                 f'<b>{esc(ov["label"])}</b>'
                 f'<span class="more-meta">{esc(meta_txt)}</span>'
                 f'<span class="more-sum">{esc(ov["summary"])}</span>'
@@ -3543,7 +3988,7 @@ def render_html(
                 body_parts.append(f'<p class="more-warn">[{esc(L["warn"])}] {esc("; ".join(p["unverified"]))}</p>')
             body_parts.append(f'<div class="nd-q">{esc(L["ask_lbl"])}：{esc(p["prompt"])}</div>')
             cards.append(
-                f'<details id="nd-{esc(nid)}" class="nd-card" open>'
+                f'<details id="nd-{esc(nid)}" class="nd-card" data-round="{p["round"]}" open>'
                 f'<summary>{esc(p["label"])}<span class="nd-role">{esc(p["kicker"])}</span></summary>'
                 f'<div class="nd-body">{"".join(body_parts)}</div></details>'
             )
@@ -3556,26 +4001,80 @@ def render_html(
     cw = max(v["meta"]["canvas_w"] for v in views)
     fig_block = ""
     if figure_src:
-        fig_nodes = [n for n in data["nodes"] if n.get("source") == "figure" or n.get("source_ref")]
+        fig_nodes = [n for n in data["nodes"] if n.get("source") == "figure" or n.get("source_ref") or n.get("pin")]
         pins_html = ""
+        overlays_html = ""
         if fig_nodes:
             pins = []
-            for fn in fig_nodes:
+            spots = []
+            has_any_coord = any(isinstance(fn.get("pin"), list) and len(fn["pin"]) in (2, 4) for fn in fig_nodes)
+            for f_idx, fn in enumerate(fig_nodes, 1):
+                fn_id = esc(fn["id"])
+                fn_lbl = esc(fn["label"])
                 sref = f'<span>{esc(fn["source_ref"])}</span>' if fn.get("source_ref") else ""
+                num_badge = f'<i class="fig-num">{f_idx}</i>' if has_any_coord else ""
                 pins.append(
-                    f'<a class="fig-pin" href="#nd-{esc(fn["id"])}" data-node="{esc(fn["id"])}">'
-                    f'<b>{esc(fn["label"])}</b>{sref}</a>'
+                    f'<a class="fig-pin" href="#nd-{fn_id}" data-node="{fn_id}">'
+                    f"{num_badge}<b>{fn_lbl}</b>{sref}</a>"
                 )
+                fpin = fn.get("pin")
+                if isinstance(fpin, list) and len(fpin) == 2:
+                    px, py = fpin[0], fpin[1]
+                    tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
+                    spots.append(
+                        f'<a class="fig-spot" href="#nd-{fn_id}" data-node="{fn_id}" '
+                        f'style="left:{px:.2f}%;top:{py:.2f}%" title="{tip_s}" aria-label="{tip_s}">'
+                        f"<span>{f_idx}</span></a>"
+                    )
+                elif isinstance(fpin, list) and len(fpin) == 4:
+                    x1, y1, x2, y2 = fpin
+                    bw, bh = max(1.5, x2 - x1), max(1.5, y2 - y1)
+                    tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
+                    spots.append(
+                        f'<a class="fig-box" href="#nd-{fn_id}" data-node="{fn_id}" '
+                        f'style="left:{x1:.2f}%;top:{y1:.2f}%;width:{bw:.2f}%;height:{bh:.2f}%" '
+                        f'title="{tip_s}" aria-label="{tip_s}"><span>{f_idx}</span></a>'
+                    )
+            overlays_html = "".join(spots)
             pins_html = f'<figcaption><div class="src-fig-title">{esc(L["fig_hdr"])}</div><div class="fig-pins">{"".join(pins)}</div></figcaption>'
         fig_cls = "src-fig" if pins_html else "src-fig no-pins"
         fig_block = (
             f'<figure class="{fig_cls}" style="max-width:{cw}px">'
-            f'<img src="{esc(figure_src)}" alt="{esc(title_txt)}" />{pins_html}</figure>\n'
+            f'<div class="src-fig-wrap"><div class="src-fig-stage" id="fig-stage">'
+            f'<img src="{esc(figure_src)}" alt="{esc(title_txt)}" />{overlays_html}</div></div>'
+            f"{pins_html}</figure>\n"
         )
 
     link_html = ""
     radios = ""
-    stage_html = fig_block
+    rnd_counts: Dict[int, int] = {}
+    for n in data["nodes"]:
+        nr = int(n.get("added_in_round", 1))
+        rnd_counts[nr] = rnd_counts.get(nr, 0) + 1
+    rnd_bar_html = ""
+    if rnd >= 2 and len(rnd_counts) >= 2:
+        pills_r = [
+            f'<button class="rnd-pill on" type="button" data-rnd="all">{esc(L["rnd_all"].format(n=len(data["nodes"])))}</button>'
+        ]
+        for r_idx in sorted(rnd_counts):
+            cnt_r = rnd_counts[r_idx]
+            lbl_r = L["rnd_1"].format(n=cnt_r) if r_idx == 1 else L["rnd_n"].format(r=r_idx, n=cnt_r)
+            pills_r.append(
+                f'<button class="rnd-pill" type="button" data-rnd="{r_idx}">{esc(lbl_r)}</button>'
+            )
+        rnd_bar_html = (
+            f'<nav class="rnd-bar" style="max-width:{cw}px" aria-label="{esc(L["rnd_lbl"])}">'
+            f'<span class="rnd-lbl">{esc(L["rnd_lbl"])}</span>{"".join(pills_r)}</nav>\n'
+        )
+
+    act_html = (
+        '<div class="act-bar">'
+        f'<button class="act-btn" id="btn-copy-md" type="button">{esc(L["copy_md"])}</button>'
+        f'<button class="act-btn" id="btn-dl-svg" type="button">{esc(L["dl_svg"])}</button>'
+        "</div>"
+    )
+
+    stage_html = rnd_bar_html + fig_block
     inline_style_tag = f"<style>{SVG_STYLE}</style>\n"
     if len(views) > 1:
         radios = "".join(
@@ -3604,11 +4103,14 @@ def render_html(
     )
 
     safe_json = _safe_script_json(payload)
+    safe_md = _safe_script_json(md_notes_txt)
+    svg_dl_base = safe_slug(data.get("slug") or data.get("root_id") or "knowledge-map") + f"-r{rnd}"
     q_line = data.get("question", "")
     q_html = f'<p class="q">{esc(q_line)}</p>' if q_line and rnd == 1 else ""
     body_cls = "compact" if compact else ""
     top_cls = "top" if link_html else "top no-seg"
     lower_cls = "lower" if hop_html else "lower lower-single"
+    ctrl_html = f'<div class="top-ctrl">{link_html}{act_html}</div>'
 
     return f"""<!DOCTYPE html>
 <html lang="{esc(lang)}">
@@ -3619,9 +4121,11 @@ def render_html(
 <title>{esc(title_txt)}</title>
 <style>
 {HTML_CSS}
-{SVG_STYLE}
 .lower-single{{grid-template-columns:1fr}}
 {seg_css}
+</style>
+<style id="bgt-svg-style">
+{SVG_STYLE}
 </style>
 </head>
 <body class="{body_cls}">
@@ -3629,7 +4133,7 @@ def render_html(
   {radios}
   <header class="{top_cls}" style="max-width:{cw}px">
     <div class="top-title"><div class="kicker">{esc(L["kicker"])}</div><h1>{esc(title_txt)}</h1>{q_html}</div>
-    {link_html}
+    {ctrl_html}
   </header>
   <main class="stage" style="max-width:{cw}px">
 {stage_html}  </main>
@@ -3641,21 +4145,97 @@ def render_html(
 <script>
 (function () {{
   var DATA = {safe_json};
+  var MD_NOTES = {safe_md};
+  var SVG_BASE = {_safe_script_json(svg_dl_base)};
   var nodeLinks = [].slice.call(document.querySelectorAll('.bgt .node-a'));
   var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
   var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail[data-from], .bgt .edge-pill'));
   var clos = [].slice.call(document.querySelectorAll('.bgt .clo-row'));
-  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item, .fig-pin'));
+  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item, .fig-pin, .fig-spot, .fig-box'));
+  var figStage = document.getElementById('fig-stage');
+  var figSpots = [].slice.call(document.querySelectorAll('.fig-spot, .fig-box'));
+  var rndPills = [].slice.call(document.querySelectorAll('.rnd-pill'));
+  var roundCards = [].slice.call(document.querySelectorAll('.more-item[data-round], .nd-card[data-round]'));
   var copyLabel = {_safe_script_json(L["copy"])}, doneLabel = {_safe_script_json(L["done"])};
+  var copyMdLabel = {_safe_script_json(L["copy_md"])}, doneMdLabel = {_safe_script_json(L["done_md"])};
   var srcPrefix = {_safe_script_json(L["src_loc"] + ("：" if lang != "en" else ": "))};
   function $(id) {{ return document.getElementById(id); }}
   function setText(id, v) {{ var e = $(id); if (!e) return; e.textContent = v || ''; e.hidden = !v; }}
+  function copyText(txt, btn, okText, origText) {{
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(txt).then(function () {{
+        if (btn) {{ btn.textContent = okText; setTimeout(function () {{ btn.textContent = origText; }}, 1800); }}
+      }}, function () {{ fallbackCopy(txt, btn, okText, origText); }});
+      return;
+    }}
+    fallbackCopy(txt, btn, okText, origText);
+  }}
+  function fallbackCopy(txt, btn, okText, origText) {{
+    var ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try {{
+      if (document.execCommand && document.execCommand('copy') && btn) {{
+        btn.textContent = okText; setTimeout(function () {{ btn.textContent = origText; }}, 1800);
+      }}
+    }} catch (err) {{}}
+    document.body.removeChild(ta);
+  }}
   if (location.hash === '#overview' && $('vr-overview')) {{ $('vr-overview').checked = true; }}
+  function setRoundFilter(rVal) {{
+    rndPills.forEach(function (b) {{ b.classList.toggle('on', b.getAttribute('data-rnd') === rVal); }});
+    if (rVal === 'all') {{
+      nodes.forEach(function (n) {{ n.classList.remove('is-round-dim', 'is-round-hit'); }});
+      lines.forEach(function (l) {{ l.classList.remove('is-round-dim'); }});
+      clos.forEach(function (c) {{ c.classList.remove('is-round-dim'); }});
+      roundCards.forEach(function (c) {{ c.classList.remove('is-round-dim'); }});
+      return;
+    }}
+    var targetR = parseInt(rVal, 10) || 1;
+    var firstHit = null;
+    nodes.forEach(function (n) {{
+      var nr = parseInt(n.getAttribute('data-round') || '1', 10);
+      var hit = (nr === targetR);
+      if (hit && !firstHit) firstHit = n.getAttribute('data-id');
+      n.classList.toggle('is-round-hit', hit);
+      n.classList.toggle('is-round-dim', !hit);
+    }});
+    function edgeMatchesRound(f, t) {{
+      var rf = (DATA[f] && DATA[f].round) || 1, rt = (DATA[t] && DATA[t].round) || 1;
+      if (targetR === 1) return rf === 1 && rt === 1;
+      return (rf === targetR && rt <= targetR) || (rt === targetR && rf <= targetR);
+    }}
+    lines.forEach(function (l) {{
+      var f = l.getAttribute('data-from'), t = l.getAttribute('data-to');
+      l.classList.toggle('is-round-dim', !edgeMatchesRound(f, t));
+    }});
+    clos.forEach(function (c) {{
+      var f = c.getAttribute('data-from'), t = c.getAttribute('data-to');
+      c.classList.toggle('is-round-dim', !edgeMatchesRound(f, t));
+    }});
+    roundCards.forEach(function (c) {{
+      var cr = parseInt(c.getAttribute('data-round') || '1', 10);
+      c.classList.toggle('is-round-dim', cr !== targetR);
+    }});
+    if (firstHit && DATA[firstHit]) showDetailOnly(firstHit);
+  }}
+  function showDetailOnly(id) {{
+    var p = DATA[id]; if (!p) return;
+    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english);
+    setText('d-src', p.source_ref ? (srcPrefix + p.source_ref) : '');
+    setText('d-sum', p.summary); setText('d-detail', p.detail);
+    var note = ''; if (p.analogy) {{ note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }}
+    setText('d-note', note ? ({_safe_script_json(L["analogy"])} + ': ' + note) : '');
+    setText('d-warn', p.unverified.length ? ('[' + {_safe_script_json(L["warn"])} + '] ' + p.unverified.join('; ')) : '');
+    $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
+  }}
   function clearSel() {{
     nodes.forEach(function (n) {{ n.classList.remove('is-sel', 'is-dim'); }});
     lines.forEach(function (l) {{ l.classList.remove('is-dim'); }});
     clos.forEach(function (c) {{ c.classList.remove('is-active'); }});
     hopBtns.forEach(function (b) {{ b.classList.remove('on'); }});
+    if (figStage) figStage.classList.remove('has-sel');
   }}
   function select(id) {{
     var p = DATA[id]; if (!p) return;
@@ -3675,14 +4255,14 @@ def render_html(
       n.classList.toggle('is-sel', k === id);
       n.classList.toggle('is-dim', !rel[k]);
     }});
-    hopBtns.forEach(function (b) {{ b.classList.toggle('on', b.getAttribute('data-node') === id); }});
-    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english);
-    setText('d-src', p.source_ref ? (srcPrefix + p.source_ref) : '');
-    setText('d-sum', p.summary); setText('d-detail', p.detail);
-    var note = ''; if (p.analogy) {{ note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }}
-    setText('d-note', note ? ({_safe_script_json(L["analogy"])} + ': ' + note) : '');
-    setText('d-warn', p.unverified.length ? ('[' + {_safe_script_json(L["warn"])} + '] ' + p.unverified.join('; ')) : '');
-    $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
+    var anySpotHit = false;
+    hopBtns.forEach(function (b) {{
+      var hit = (b.getAttribute('data-node') === id);
+      b.classList.toggle('on', hit);
+      if (hit && (b.classList.contains('fig-spot') || b.classList.contains('fig-box'))) anySpotHit = true;
+    }});
+    if (figStage) figStage.classList.toggle('has-sel', anySpotHit && figSpots.length > 1);
+    showDetailOnly(id);
   }}
   nodeLinks.forEach(function (a) {{
     a.addEventListener('click', function (e) {{ e.preventDefault(); }});
@@ -3696,16 +4276,56 @@ def render_html(
   hopBtns.forEach(function (b) {{
     b.addEventListener('click', function (e) {{ e.preventDefault(); select(b.getAttribute('data-node')); }});
   }});
-  document.addEventListener('keydown', function (e) {{ if (e.key === 'Escape') clearSel(); }});
+  rndPills.forEach(function (b) {{
+    b.addEventListener('click', function () {{ setRoundFilter(b.getAttribute('data-rnd') || 'all'); }});
+  }});
+  document.addEventListener('keydown', function (e) {{
+    if (e.key === 'Escape') {{ clearSel(); if (rndPills.length) setRoundFilter('all'); }}
+  }});
   $('d-copy').addEventListener('click', function () {{
     var q = $('d-q'), btn = $('d-copy');
     if (typeof window.sendPrompt === 'function') {{ window.sendPrompt(q.value); return; }}
     q.focus(); q.select();
-    try {{ if (document.execCommand && document.execCommand('copy')) btn.textContent = doneLabel; }} catch (err) {{}}
-    if (navigator.clipboard && navigator.clipboard.writeText) {{
-      navigator.clipboard.writeText(q.value).then(function () {{ btn.textContent = doneLabel; }}, function () {{}});
-    }}
+    copyText(q.value, btn, doneLabel, copyLabel);
   }});
+  if ($('btn-copy-md')) {{
+    $('btn-copy-md').addEventListener('click', function () {{
+      copyText(MD_NOTES, $('btn-copy-md'), doneMdLabel, copyMdLabel);
+    }});
+  }}
+  if ($('btn-dl-svg')) {{
+    $('btn-dl-svg').addEventListener('click', function () {{
+      var activeSvg = null;
+      var views = [].slice.call(document.querySelectorAll('.view'));
+      for (var i = 0; i < views.length; i++) {{
+        if (getComputedStyle(views[i]).display !== 'none') {{
+          activeSvg = views[i].querySelector('svg.bgt');
+          if (activeSvg) break;
+        }}
+      }}
+      if (!activeSvg) activeSvg = document.querySelector('svg.bgt');
+      if (!activeSvg) return;
+      var clone = activeSvg.cloneNode(true);
+      [].slice.call(clone.querySelectorAll('.is-sel,.is-dim,.is-round-dim,.is-round-hit,.is-active')).forEach(function (el) {{
+        el.classList.remove('is-sel', 'is-dim', 'is-round-dim', 'is-round-hit', 'is-active');
+      }});
+      var styleSrc = $('bgt-svg-style');
+      if (styleSrc && !clone.querySelector('style')) {{
+        var st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+        st.textContent = styleSrc.textContent;
+        clone.insertBefore(st, clone.firstChild);
+      }}
+      var isOverview = ($('vr-overview') && $('vr-overview').checked);
+      var fname = SVG_BASE + (isOverview ? '-overview.svg' : '.svg');
+      var xml = '<?xml version="1.0" encoding="UTF-8"?>\\n' + new XMLSerializer().serializeToString(clone);
+      var blob = new Blob([xml], {{type: 'image/svg+xml;charset=utf-8'}});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () {{ URL.revokeObjectURL(url); }}, 1500);
+    }});
+  }}
 }})();
 </script>
 </body>
@@ -3832,6 +4452,162 @@ def render_mermaid(data: Dict[str, Any], focus_override: Optional[str] = None, o
         lines.append(f"    style {m_id(bid)} fill:#EEF1F6,stroke:#8B97A8,color:#1B2433")
     lines.append("```")
     return "\n".join(lines)
+
+
+def render_markdown_notes(data: Dict[str, Any], focus_override: Optional[str] = None) -> str:
+    """Export a clean, lossless Markdown study note covering all accumulated nodes, paths, and claims."""
+    lang = data.get("language", "zh")
+    is_en = str(lang).lower().startswith("en")
+    T = I18N.get(lang, I18N["zh"])
+    node_map = {n["id"]: n for n in data["nodes"]}
+    edges = data.get("edges", [])
+    cur_round = int(data.get("round", 1))
+    root_id = data["root_id"]
+    focus_id = focus_override or data.get("focus_id", root_id)
+    breadcrumbs = compute_breadcrumbs(data, focus_id)
+    _, bfs_ids, lanes, _, _, _ = _pick_active_view(data, None, overview=True)
+    left_bfs, right_bfs, bfs_rel = _classify_bfs_sides(root_id, bfs_ids, edges, node_map)
+
+    root_node = node_map[root_id]
+    root_en = root_node.get("english", "")
+    title_head = root_node["label"]
+    if root_en and root_en != root_node["label"]:
+        title_head += f" ({root_en})"
+
+    lines: List[str] = [f"# {title_head}", ""]
+    q_txt = str(data.get("question") or "").strip()
+    if q_txt:
+        lines.append(f"> **{'Question' if is_en else '问题'}**: {q_txt}" if is_en else f"> **问题**：{q_txt}")
+    meta_bits = [f"Round {cur_round}" if is_en else f"第 {cur_round} 轮（共 {len(data['nodes'])} 个节点）"]
+    if len(breadcrumbs) > 1:
+        crumb_str = " › ".join(c["label"] for c in breadcrumbs)
+        meta_bits.append((f"Path: {crumb_str}") if is_en else (f"当前学习路径：{crumb_str}"))
+    lines.append("> " + " · ".join(meta_bits))
+    lines.append("")
+
+    lane_membership: Dict[str, List[int]] = {}
+    for li, ln in enumerate(lanes, 1):
+        for nid in ln.get("node_ids", []):
+            if li not in lane_membership.setdefault(nid, []):
+                lane_membership[nid].append(li)
+
+    printed_detail: set = set()
+    visited_nodes: set = set()
+
+    def fmt_node_lines(nid: str, prefix: str, indent: str = "  ", cur_lane: Optional[int] = None) -> List[str]:
+        node = node_map[nid]
+        visited_nodes.add(nid)
+        en = node.get("english", "")
+        en_s = f" ({en})" if (en and en != node["label"] and nid != root_id) else ""
+        sref = str(node.get("source_ref") or "").strip()
+        sref_s = f" `@{sref}`" if sref else ""
+        nr = int(node.get("added_in_round", 1))
+        rnd_s = ""
+        if cur_round > 1 and nr > 1:
+            rnd_s = f" *(+R{nr})*" if is_en else f" *（第 {nr} 轮新增）*"
+        shared_s = ""
+        if cur_lane is not None:
+            others = [i for i in lane_membership.get(nid, []) if i != cur_lane]
+            if others:
+                shared_s = f" *(shared with Path {others[0]})*" if is_en else f" *（与路径 {others[0]} 共用）*"
+        head = f"{prefix}**{node['label']}**{en_s}{sref_s}{rnd_s}{shared_s}: {node['summary']}" if is_en else (
+            f"{prefix}**{node['label']}**{en_s}{sref_s}{rnd_s}{shared_s}：{node['summary']}"
+        )
+        out = [head]
+        if nid not in printed_detail:
+            printed_detail.add(nid)
+            detail = str(node.get("detail") or "").strip()
+            if detail:
+                lbl_d = "Details" if is_en else "深入解析"
+                out.append(f"{indent}- **{lbl_d}**: {detail}" if is_en else f"{indent}- **{lbl_d}**：{detail}")
+            ana = str(node.get("analogy") or "").strip()
+            if ana:
+                lim = str(node.get("analogy_limit") or "").strip()
+                ana_full = ana + ((f" ({T['limit']}: {lim})" if is_en else f"（{T['limit']}：{lim}）") if lim else "")
+                out.append(f"{indent}- **{T['analogy']}**: {ana_full}" if is_en else f"{indent}- **{T['analogy']}**：{ana_full}")
+            uv = node.get("unverified_claims") or []
+            if uv:
+                uv_s = "; ".join(str(c) for c in uv)
+                out.append(f"{indent}- **[{T['unverified']}]**: {uv_s}" if is_en else f"{indent}- **[{T['unverified']}]**：{uv_s}")
+        return out
+
+    lines.append(f"## {T['core']}")
+    lines.append("")
+    lines.extend(fmt_node_lines(root_id, "- "))
+    lines.append("")
+
+    related = left_bfs + right_bfs
+    if related:
+        lines.append(f"## {T['related']}")
+        lines.append("")
+        for bid in related:
+            rel, directed, forward, found = _resolve_edge(edges, root_id, bid)
+            if not found:
+                rel, directed, forward = bfs_rel.get(bid, ("", True, True))
+            arrow = "↔" if not directed else ("→" if forward else "←")
+            rel_tag = f"{arrow} [{rel}] " if rel else f"{arrow} "
+            lines.extend(fmt_node_lines(bid, f"- {rel_tag}"))
+        lines.append("")
+
+    if lanes:
+        lines.append(f"## {T['paths']}")
+        lines.append("")
+        for li, ln in enumerate(lanes, 1):
+            ltitle = _strip_path_prefix(ln.get("title", "")) or T["path_n"].format(n=li)
+            ln_anchor = ln.get("anchor_id") or root_id
+            from_s = ""
+            if ln_anchor != root_id and ln_anchor in node_map:
+                from_s = f" ({T['from'].format(x=node_map[ln_anchor]['label'])})" if is_en else (
+                    f"（{T['from'].format(x=node_map[ln_anchor]['label'])}）"
+                )
+            lines.append(f"### {T['path_n'].format(n=li)}: {ltitle}{from_s}" if is_en else f"### {T['path_n'].format(n=li)}：{ltitle}{from_s}")
+            lines.append("")
+            prev_id = ln_anchor
+            for di, nid in enumerate(ln.get("node_ids", []), 1):
+                rel, directed, forward, found = _resolve_edge(edges, prev_id, nid)
+                if found and rel:
+                    arrow = "↔" if not directed else ("→" if forward else "←")
+                    step_prefix = f"{di}. {arrow} [{rel}] "
+                else:
+                    step_prefix = f"{di}. "
+                lines.extend(fmt_node_lines(nid, step_prefix, indent="   ", cur_lane=li))
+                if not ln.get("flat"):
+                    prev_id = nid
+            lines.append("")
+
+    remaining = [n["id"] for n in data["nodes"] if n["id"] not in visited_nodes]
+    if remaining:
+        lines.append(f"## {T['other_nodes']}")
+        lines.append("")
+        for nid in remaining:
+            lines.extend(fmt_node_lines(nid, "- "))
+        lines.append("")
+
+    closures = [c for c in data.get("closure_edges", []) if c.get("from") in node_map and c.get("to") in node_map]
+    if closures:
+        lines.append(f"## {T['closure']}")
+        lines.append("")
+        for ce in closures:
+            fl = node_map[ce["from"]]["label"]
+            tl = node_map[ce["to"]]["label"]
+            clbl = str(ce.get("label") or "").strip()
+            tail = (f": {clbl}" if is_en else f"：{clbl}") if clbl else ""
+            lines.append(f"- **{fl}** → **{tl}**{tail}")
+        lines.append("")
+
+    if not data.get("terminal") and data.get("next_hops"):
+        nh_hdr = "Next Follow-up Questions" if is_en else "下一步追问建议"
+        rec_lbl = "Recommended" if is_en else "推荐"
+        lines.append(f"## {nh_hdr}")
+        lines.append("")
+        for h in data["next_hops"]:
+            rec_s = (f" *({rec_lbl})*" if is_en else f" *（{rec_lbl}）*") if h.get("recommended") else ""
+            lines.append(
+                f"- [ ] **{h['title']}**{rec_s}: {h['question']}" if is_en else f"- [ ] **{h['title']}**{rec_s}：{h['question']}"
+            )
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _prefix_ids(svg: str, p: str) -> str:
@@ -4010,11 +4786,17 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--out-graph", help="Output path for merged graph.json (default: next to previous graph, or out-dir/graph.json).")
     parser.add_argument("--out-dir", help="Directory to write .svg, .html, and graph.json.")
     parser.add_argument("--emit-overview", action="store_true", help="Also emit a separate <slug>-overview.html file in round >= 2.")
-    parser.add_argument("--image", metavar="IMAGE_PATH", help="Optional local raster image (PNG/JPEG/WebP/GIF, <=2 MB) for figure mode.")
+    parser.add_argument("--image", metavar="IMAGE_PATH", help="Optional local raster image (PNG/JPEG/WebP/GIF; >2 MB auto-downscaled) for figure mode.")
+    parser.add_argument("--no-auto-resize", action="store_true", help="Strictly reject raster images > 2 MB instead of auto-downscaling.")
+    parser.add_argument("--pdf", metavar="PDF_PATH", help="Optional local PDF file to rasterize a single page for figure mode.")
+    parser.add_argument("--page", type=int, default=1, help="1-based page number when using --pdf (default: 1).")
+    parser.add_argument("--crop", metavar="X1,Y1,X2,Y2", help="Optional crop box in 0..100 percentages applied to --image or --pdf.")
     parser.add_argument("--focus", help="Override focus_id when rendering.")
     parser.add_argument("--overview", action="store_true", help="Render the full accumulated map instead of the focus view.")
     parser.add_argument("--compact", action="store_true", help="Render a smaller variant for inline embedding.")
+    parser.add_argument("--export-md", metavar="MD_PATH", help="Write structured Markdown study notes to MD_PATH.")
     parser.add_argument("--outline", action="store_true", help="Print a plain-text outline to stdout.")
+    parser.add_argument("--markdown", action="store_true", help="Print structured Markdown study notes to stdout.")
     parser.add_argument("--mermaid", action="store_true", help="Print a Mermaid flowchart to stdout.")
     args = parser.parse_args(argv)
 
@@ -4046,13 +4828,34 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     img_bytes: Optional[bytes] = None
     img_ext: Optional[str] = None
     img_mime: Optional[str] = None
-    if args.image:
+    if args.image and args.pdf:
+        out_stream = sys.stdout if args.lint else sys.stderr
+        print(json.dumps({"ok": False, "errors": ["Pass either --image or --pdf, not both."], "warnings": []}, ensure_ascii=False, indent=2), file=out_stream)
+        return 4
+    if args.image or args.pdf:
         try:
-            img_bytes, img_ext, img_mime = validate_raster_image(Path(args.image).expanduser().resolve())
+            crop_box = _parse_crop_box(args.crop)
+            if args.image:
+                img_bytes, img_ext, img_mime, img_warns = prepare_raster_image(
+                    Path(args.image).expanduser().resolve(),
+                    allow_resize=not bool(args.no_auto_resize),
+                    crop_box=crop_box,
+                )
+            else:
+                img_bytes, img_ext, img_mime, img_warns = extract_pdf_page_png(
+                    Path(args.pdf).expanduser().resolve(),
+                    page_num=int(args.page),
+                    crop_box=crop_box,
+                )
+            norm_warnings.extend(img_warns)
         except ValueError as exc:
             out_stream = sys.stdout if args.lint else sys.stderr
             print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": []}, ensure_ascii=False, indent=2), file=out_stream)
             return 4
+    elif args.crop:
+        out_stream = sys.stdout if args.lint else sys.stderr
+        print(json.dumps({"ok": False, "errors": ["--crop requires --image or --pdf."], "warnings": []}, ensure_ascii=False, indent=2), file=out_stream)
+        return 4
 
     primary_bucket = cwd_bucket_dir(default_user_data_dir())
     fallback_bucket = cwd_bucket_dir(fallback_user_data_dir())
@@ -4307,6 +5110,9 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         for fpath, content in files_to_write:
             _atomic_write_text(fpath, content)
         _atomic_write_text(graph_out, graph_json_str)
+        if args.export_md:
+            md_out_path = Path(args.export_md).expanduser().resolve()
+            _atomic_write_text(md_out_path, render_markdown_notes(graph, focus_override=args.focus))
 
         cur_round = int(graph.get("round", 1))
         merge_handle = f"{graph_out}@{graph_id}#r{cur_round}"
@@ -4353,6 +5159,9 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     if not args.report:
         if args.outline:
             print(outline_str)
+            return 0
+        if args.markdown:
+            print(render_markdown_notes(graph, focus_override=args.focus), end="")
             return 0
         if args.mermaid:
             print(render_mermaid(graph, focus_override=args.focus, overview=args.overview))
@@ -4415,6 +5224,8 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         result["overview"] = view_stats(over_meta)
     if overview_html is not None:
         result["overview_html_path"] = str(overview_html)
+    if args.export_md:
+        result["markdown_path"] = str(Path(args.export_md).expanduser().resolve())
     if graph.get("figure_file"):
         result["figure_path"] = str(out_dir / graph["figure_file"])
     print(json.dumps(result, ensure_ascii=False, indent=2))

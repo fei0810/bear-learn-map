@@ -92,7 +92,7 @@
 
 #### `compact-1` 字段要点
 1. **顶层字段**：`slug`（必填），`graph_id`（缺省为 `safe_slug(slug)`），`mode`（`"concept" | "figure"`，默认 `"concept"`），`lang`/`language`（默认 `"zh"`），`question`，`terminal`（可选布尔）。
-2. **`root` 与普通节点通用字段**：`id`（`root` 缺省取 `idx` 或 `<slug>_root`，其余节点必填），`label`，`en`/`english`（可选），`summary`（必填），`detail`（可选深入段落），`triad`（**推荐用于定量/公式/核心机制节点**：`["口径与单位", "成立前提", "失效边界"]` 三元字符串数组，或 `{"spec", "premise", "bound"}` 对象，归一化时无损合入 `detail`），`analogy`（可选），`limit`/`analogy_limit`（可选），`source`（`"figure" | "model"`），`source_ref`（`mode: "figure"` 且 `source: "figure"` 时应填原图具体位置，如 `"右上角比例尺 500 m"`），`unverified`/`unverified_claims`（可选字符串列表）。
+2. **`root` 与普通节点通用字段**：`id`（`root` 缺省取 `idx` 或 `<slug>_root`，其余节点必填），`label`，`en`/`english`（可选），`summary`（必填），`detail`（可选深入段落），`triad`（**推荐用于定量/公式/核心机制节点**：`["口径与单位", "成立前提", "失效边界"]` 三元字符串数组，或 `{"spec", "premise", "bound"}` 对象，归一化时无损合入 `detail`），`analogy`（可选），`limit`/`analogy_limit`（可选），`source`（`"figure" | "model"`），`source_ref`（`mode: "figure"` 且 `source: "figure"` 时应填原图具体位置，如 `"右上角比例尺 500 m"`），`pin`（可选百分比坐标：`[x, y]` 点锚或 `[x1, y1, x2, y2]` 区域框，范围 `0–100`，兼容别名 `source_pin` / `bbox`），`unverified`/`unverified_claims`（可选字符串列表）。
 3. **`rel` 相关概念数组**：每项同时包含节点字段与连向 `root` 的边字段：
    - `rel`/`relation`：简短关系名（≤8 汉字或 14 英文字符）；
    - `type`/`relation_type`：10 个规范枚举为 `prerequisite` | `generalizes` | `part_of` | `supports`（自动放左侧），`specializes` | `applies_to` | `confounds` | `causes`（自动放右侧），`contrasts` | `other`（平衡分配）；默认 `"other"`（常见无歧义英文动词同义词如 `requires`/`prevents`/`controls` 会带警告归一化，未知枚举仍报错）；
@@ -145,10 +145,15 @@ JSON
    - `summary` 保持 1 句精炼要点，确保卡片正面不拥挤；
    - `detail` 专用于关键节点（`root`、公式/定量节点、`next_hops` 节点）的深度内容：具体算例、反例、隐含假设或推导链。点击卡片时显示在 `#detail` 面板，禁用脚本时显示在底部全节点 `<details>` 卡片中。
    - 不在 `next_hops` 里的其他节点，页面会自动基于其相邻边关系合成有针对性的追问，不再千篇一律套用模板句。
-2. **读图模式（`mode: "figure"` 与 `--image`）**：
+2. **读图模式（`mode: "figure"`、`pin` 双向锚点、`--image` 与 `--pdf`）**：
    - 每个节点必标 `source: "figure" | "model"`；来自原图的节点应填 `source_ref`（如 `"图 2B"`、`"右上角图例"`），渲染器会在详情面板、静态折叠卡片、卡片标签及大纲中直接展示 `source_ref`。
-   - 传入 `--image <本地图片路径>`（支持 `PNG`/`JPEG`/`WebP`/`GIF`，按文件头魔数校验，拒绝 SVG/HTML/脚本，上限 `2 MB`）时，脚本将其复制到 `<out_dir>/source_figure.<ext>`，并在 `graph.json` 仅记录 `figure_file` 与 `figure_mime`（**严禁把 base64 写进 `graph.json`**），后续 `--merge` 轮次自动继承。渲染 HTML 时：`<= 512 KB` 自动以 `data:` URI 内嵌实现单文件离线可读，`> 512 KB` 采用相对路径引用并给出提示。
-3. **严格错误边界与防误合并**：
+   - 原图节点可附可选 `"pin": [x, y]`（点锚）或 `"pin": [x1, y1, x2, y2]`（区域框，左上角 `(0, 0)` 至右下角 `(100, 100)` 的百分比坐标，别名 `source_pin`/`bbox`）。嵌入原图后，页面会在原图上叠加等比编号热区，支持“点击原图热区 ↔ 高亮图谱卡片与详情”双向联动（无脚本下亦可通过 `#nd-<id>` 跳转折叠卡片；越界或格式异常的 `pin` 自动给警告并安全降级为文字胶囊，不阻塞出图）。
+   - 传入 `--image <本地图片路径>`（支持 `PNG`/`JPEG`/`WebP`/`GIF`，先按文件头魔数校验并严格拒绝 SVG/HTML/脚本；`> 2 MB` 的合法高清截图自动无损/保真缩放到 `<= 1600px` 且 `<= 2 MB`，加 `--no-auto-resize` 可恢复硬性拒绝）或 `--pdf <本地PDF路径> [--page N] [--crop x1,y1,x2,y2]`（单页光栅化并支持 `0–100` 百分比裁剪）时，脚本将处理后的位图保存为 `<out_dir>/source_figure.<ext>`，在 `graph.json` 仅记录 `figure_file` 与 `figure_mime`（**严禁把 base64 写进 `graph.json`**），后续 `--merge` 轮次自动继承。渲染 HTML 时：`<= 512 KB` 自动以 `data:` URI 内嵌实现单文件离线可读，`> 512 KB` 采用相对路径引用并给出提示。
+3. **学习笔记与矢量导出、多轮演进轨迹（`--export-md` / `--markdown`）**：
+   - HTML 页面顶部自带一键 **「复制笔记」**（复制包含核心概念、相关概念、深入路径、三件套详情、待核验标注与下一步追问的完整 Markdown 笔记）和 **「下载 SVG」**（自动补齐独立 `<style>` 导出当前聚焦或完整图谱矢量文件）。
+   - 第 2 轮起页面自动展示 **「轮次轨迹」** 筛选胶囊（`全部 / 第 1 轮 / 第 2 轮新增…`），方便回看每轮追问新增的分支与连接。
+   - CLI 支持 `--export-md <notes.md>`（原子写出 Markdown 并在 `--report` 返回 `markdown_path`）与 `--markdown`（向标准输出打印完整 Markdown 笔记）。
+4. **严格错误边界与防误合并**：
    - **绝不模糊改写未知节点 ID**：任何不存在的 `node_id` 都会以退出码 4 报错，并在错误消息中列出相近候选 ID 与全部合法 ID。
    - **防跨图误合并**：`--merge "<merge_handle>"` 会同时核验文件路径、`graph_id` 与轮次 `#rN`；使用 `--merge latest` 时，载荷必须带有匹配的 `graph_id`（或 `slug`），缺失或不匹配直接拒绝并列出可用图谱。
    - **冲突检测**：`add_nodes` 若命中已存在节点 ID 且任何非空字段（`label`/`summary`/`detail`/`english`/`source`/`source_ref`）不一致，直接报错拒绝静默覆盖；`add_edges` 与 `add_closure_edges` 存在结构冲突同样报错。
@@ -172,5 +177,5 @@ JSON
 
 脚本最终持久化为规范 `graph.json`（`schema_version: "1.2"`），也继续完整支持直接输入 `v1.2` / `v1.1` 全量图谱或增量 `delta.json`：
 
-- **全量图谱必填**：`root_id`、`nodes[]`（每项含 `id`、`label`、`summary`，可选 `english`、`detail`、`analogy`、`analogy_limit`、`source`、`source_ref`、`unverified_claims`）、`edges[]`（`source`、`target`、`relation`、`relation_type`、`directed`）、`view`（`bfs_ids[]`、`lanes[{id, title, anchor_id, node_ids[]}]`），可选 `closure_edges[{from, to, kind, label}]`、`next_hops[{node_id, title, question, recommended?}]`、`terminal`、`figure_file`、`figure_mime`。
+- **全量图谱必填**：`root_id`、`nodes[]`（每项含 `id`、`label`、`summary`，可选 `english`、`detail`、`analogy`、`analogy_limit`、`source`、`source_ref`、`pin`、`unverified_claims`）、`edges[]`（`source`、`target`、`relation`、`relation_type`、`directed`）、`view`（`bfs_ids[]`、`lanes[{id, title, anchor_id, node_ids[]}]`），可选 `closure_edges[{from, to, kind, label}]`、`next_hops[{node_id, title, question, recommended?}]`、`terminal`、`figure_file`、`figure_mime`。
 - **传统增量必填**：`delta_id`、`focus_id`、`add_nodes[]`（每轮 ≤6 个，`axis: "bfs" | "dfs"`，`lane_title`），建议填 `graph_id` 与 `base_round`，可选 `add_edges[]`、`add_closure_edges[]`、`next_hops[]`、`terminal`。完整示例见仓库 `examples/cfdna_round1.json` 与 `examples/cfdna_round2_delta.json`。

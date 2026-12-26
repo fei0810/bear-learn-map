@@ -8,7 +8,7 @@
 - **多轮防误合并**：第 2 轮及以后优先传 `--merge "<merge_handle>"`；若使用 `--merge latest`，增量载荷须带匹配的 `graph_id` 或 `slug`。
 - **落盘隔离**：默认按当前工作目录哈希隔离存放在 `~/.agents/user-data/bear-learn-map/<cwd_hash>/<slug>/`（只读环境自动回落到 `/tmp/bear-learn-map/user-data/<cwd_hash>/<slug>/`），禁止在工作区根目录裸写 `./graph.json` 或 `./delta.json`。
 - **单 HTML 双视图与无脚本可用**：第 2 轮起单个 HTML 已内嵌纯 CSS“聚焦视图 / 完整图谱”切换按钮，不再默认生成多余的 `-overview.html`（仅显式指定 `--emit-overview` 时输出）。页面内 SVG 卡片锚点（`#nd-<id>`）直达底部全节点 `<details>` 卡片，无脚本沙箱里也能查看每个节点的摘要、详情、原图位置与追问。
-- **读图原图嵌入**：用户提供可读本地位图路径（`PNG`/`JPEG`/`WebP`/`GIF`，`<= 2 MB`）时，加 `--image "<path>"`。
+- **读图原图与 PDF 抽图嵌入**：用户提供可读本地位图路径（`PNG`/`JPEG`/`WebP`/`GIF`；`> 2 MB` 高清截图自动缩放到 `<= 1600px`）时加 `--image "<path>"`；若原图位于本地 PDF 中，可传 `--pdf "<file.pdf>" [--page N] [--crop x1,y1,x2,y2]`。用户要求导出 Markdown 笔记文件时可加 `--export-md "<notes.md>"`（页面顶部亦自带一键复制笔记与下载 SVG）。
 - **选项数量**：2–4 个，来自 `next_hops`，首项为推荐项（`terminal: true` 时不输出选项）。**不要向用户提当前环境不存在的工具名。**
 - **只读或无终端环境**：跳过脚本，直接给正文、缩进大纲、Mermaid 流程图（双引号转义）和 `[1]..[N]` 编号选项。
 

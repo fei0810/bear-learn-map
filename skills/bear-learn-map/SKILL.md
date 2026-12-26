@@ -5,7 +5,7 @@ description: >-
 license: MIT
 metadata:
   author: "熊言熊语"
-  version: "1.3.2"
+  version: "1.4.0"
 ---
 
 # 图遍历学习（知识地图）
@@ -28,7 +28,7 @@ metadata:
 
 1. **判断输入类型**
    - 概念 / 机制（`mode: "concept"`）：术语、原理、“X 与 Y 的关系”。
-   - 读图（`mode: "figure"`）：用户附了通路图、框图、流程图。先说清图例、坐标、单位、箭头方向和用户关注区域；每个节点必标 `source: "figure"`（图上有的）或 `"model"`（补充解释），`source: "figure"` 节点务必写 `source_ref`（如 `"右上角图例"`、`"图左求和点"`），看不清的图元如实说明。若用户原图有可读的本地位图路径（`PNG`/`JPEG`/`WebP`/`GIF`，`<= 2 MB`），调用脚本时加 `--image "<path>"` 将原图嵌入页面对照。
+   - 读图（`mode: "figure"`）：用户附了通路图、框图、流程图。先说清图例、坐标、单位、箭头方向和用户关注区域；每个节点必标 `source: "figure"`（图上有的）或 `"model"`（补充解释），`source: "figure"` 节点务必写 `source_ref`（如 `"右上角图例"`、`"图左求和点"`），若能判断大致相对位置可附可选百分比锚点 `"pin": [x, y]` 或区域框 `[x1, y1, x2, y2]`（`0–100`，省略亦合法），看不清的图元如实说明。若用户提供本地位图（`PNG`/`JPEG`/`WebP`/`GIF`，`> 2 MB` 高清截图会自动缩放到 `<= 1600px`），加 `--image "<path>"`；若原图在本地 PDF 中，可直接传 `--pdf "<file.pdf>" [--page N] [--crop x1,y1,x2,y2]` 抽图嵌入。
 2. **选规模**（一张图最多 20 个节点）：精简 ≤10（相关 3 + 路径 2 条）；**标准 ≤16（默认：相关 4 + 路径 3 条各 3 步）**；深入 ≤20（仅复杂机制或用户明确要求）。
 3. **写内容（优先使用结构紧凑格式 `compact-1`，详见 [references/subgraph-schema.md](references/subgraph-schema.md)；注意 `compact-1` 只省重复连线字段，绝不缩写节点的科学解释与物理单位）**：
    - **卡片分层（`detail` 与 `triad` 按节点二选一，勿同卡双写）**：每个节点 `summary` 写 1 句核心要点；选 **1–3 个最核心的定量/公式节点**用三元槽 `"triad": ["口径与单位（含带数算例）", "成立前提", "失效边界"]` 替代 `detail`（脚本自动无损编译进 `detail`），其余 2–3 个关键机理/推荐节点直接写 `detail`（避免同一节点双写 `detail + triad` 引发冗长稀释），点击展开和无脚本折叠区均会显示。
@@ -45,11 +45,11 @@ metadata:
    - **查证配额与待核验标注**：已有材料优先；联网查证单轮最多 **2 次**检索、总耗时不超过 **25 秒**，超时或未查到一手出处即停搜并继续出图。**仅对题目/原图未给出且本次未查证的外部经验数字、年份或基准**，在正文行内标 `[模型知识·待核验]`（英文 `[Model knowledge, unverified]`）并写入 `unverified`（由题目给定数字直接算出的纯算术结果不要误标待核验）。
 5. **单次生成（禁止在当前工作目录创建 `./graph.json` 或 `./delta.json`）**：直接用 `--stdin --report` 一次完成校验、几何门禁、渲染与落盘（脚本先在内存校验全部规则与防重叠门禁，失败直接返回退出码 4 且不触碰磁盘，**无需再先跑一遍单独的 `--lint`**）：
    ```bash
-   python3 -B "<skill_dir>/scripts/render_subgraph.py" --stdin --report [--image "/abs/path/fig.png"] [--out-dir DIR] <<'JSON'
+   python3 -B "<skill_dir>/scripts/render_subgraph.py" --stdin --report [--image "/abs/path/fig.png" | --pdf "/abs/path/doc.pdf" --page 1] [--export-md "/abs/path/notes.md"] [--out-dir DIR] <<'JSON'
    ...
    JSON
    ```
-   标准输出返回单个 JSON，含 `round_html_path`（本轮不可变快照 `<slug>-r1.html`，聊天里优先链接它，避免第 2 轮覆盖）、`round_svg_path`、`html_path`、`svg_path`、`merge_handle`（供下轮 `--merge` 使用）、`outline`、`next_hops` 与 `warnings`。若报错先按提示修正载荷（切勿猜测修改不存在的节点 ID）。
+   标准输出返回单个 JSON，含 `round_html_path`（本轮不可变快照 `<slug>-r1.html`，聊天里优先链接它，避免第 2 轮覆盖）、`round_svg_path`、`html_path`、`svg_path`、`merge_handle`（供下轮 `--merge` 使用）、`outline`、`next_hops` 与 `warnings`（传入 `--export-md` 时另含 `markdown_path`；HTML 页内自带一键「复制笔记」与「下载 SVG」）。若报错先按提示修正载荷（切勿猜测修改不存在的节点 ID）。
 6. **按宿主交付**（读 [references/hosts.md](references/hosts.md) 中当前宿主那一节）：
    - **带内嵌/侧栏图形预览的宿主（Antigravity / DSH）**：正文 **200–350 字**直接给出有前提边界的结论与 1 句看图导引，附 `round_html_path` 链接（不必再重复粘贴完整 `outline`，避免同屏三份重复）。
    - **纯终端宿主（Claude Code / Codex / 无图形环境）**：正文 **500–800 字**讲清主线并直接回答原问题，附 `--report` 返回的 `outline` 与本地文件路径。
@@ -68,7 +68,7 @@ metadata:
    JSON
    ```
    使用 `--merge latest` 时，载荷须携带匹配的 `graph_id` 或 `slug`。若已全部展开完毕不想继续追问，设 `"terminal": true` 并省略或置空 `next` / `next_hops`。
-4. 默认输出**聚焦视图**（顶部显示学习路径，当前节点居中，新增卡片带“新增”标记），页面右上角自带纯 CSS“聚焦视图 / 完整图谱”切换按钮（不依赖脚本、不跳转页面），**不再默认生成多余的 `-overview.html`**（仅明确需要时加 `--emit-overview`）。聊天里优先交付本轮快照 `round_html_path`（`<slug>-r<N>.html`）。
+4. 默认输出**聚焦视图**（顶部显示学习路径，当前节点居中，新增卡片带“新增”标记），页面内置纯 CSS“聚焦视图 / 完整图谱”切换、轮次轨迹筛选（`全部 / 第 1 轮 / 第 2 轮新增…`）以及一键复制 Markdown 笔记与下载 SVG，**不再默认生成多余的 `-overview.html`**（仅明确需要时加 `--emit-overview`）。聊天里优先交付本轮快照 `round_html_path`（`<slug>-r<N>.html`）。
 
 ## 交付前自检
 
