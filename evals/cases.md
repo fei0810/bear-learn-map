@@ -1,4 +1,4 @@
-# `bear-learn-map` 测试用例清单（v1.3.0）
+# `bear-learn-map` 测试用例清单（v1.3.1）
 
 ## 1. 触发范围与边界
 
@@ -73,4 +73,4 @@ python3 -B skills/bear-learn-map/scripts/check_layout.py /tmp/bgt/kv/transformer
 - **DSH**：精炼正文 200–350 字 + 可点击 `round_html_path` 链接，`present` 声明 `round_html_path` / `round_svg_path`，`ask_user_question` 提供选项。
 - **Claude Code**：单条回复内完整交付 500–800 字导读 + `outline` + 本地路径；`AskUserQuestion` 可用时调用。
 - **Codex**：`quick_validate.py` 通过且 `agents/openai.yaml` 有效；完整交付导读 + `outline` + 本地路径，默认给 `[1]..[N]` 编号选项。
-- **分发与 Frontmatter**：`SKILL.md` 整段 `---` 之间 `< 480` 字符；隔离环境变量运行 `DSH_AGENTS_HOME=/tmp/... CLAUDE_CONFIG_DIR=/tmp/... CODEX_HOME=/tmp/... python3 -B install_offline.py` 与 `--verify-only` 通过（含 `LICENSE`、双份清单、三端逐文件 SHA-256 及 `plugin.json`/`SKILL.md`/`render_subgraph.py` 版本 `1.3.0` 一致）。
+- **分发与 Frontmatter**：`SKILL.md` 整段 `---` 之间 `< 480` 字符；隔离环境变量运行 `DSH_AGENTS_HOME=/tmp/... CLAUDE_CONFIG_DIR=/tmp/... CODEX_HOME=/tmp/... python3 -B install_offline.py` 与 `--verify-only` 通过（含 `LICENSE`、双份清单、三端逐文件 SHA-256 及 `plugin.json`/`SKILL.md`/`render_subgraph.py` 版本 `1.3.1` 一致）。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.0.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.3.1.
 
 Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
 CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
@@ -163,7 +163,7 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
-    assert rs.RENDERER_VERSION == "1.3.0", f"Expected RENDERER_VERSION 1.3.0, got {rs.RENDERER_VERSION}"
+    assert rs.RENDERER_VERSION == "1.3.1", f"Expected RENDERER_VERSION 1.3.1, got {rs.RENDERER_VERSION}"
     assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
 
     ok, failures = rs.check_palette_contrast()
@@ -1034,6 +1034,88 @@ def test_repo_examples_and_installer(home: Path, cwd: Path) -> None:
         assert p_un.returncode == 0, f"--uninstall failed: {p_un.stdout} {p_un.stderr}"
 
 
+def test_v131_wrap_latex_and_fence_guards(home: Path, cwd: Path) -> None:
+    """Regression coverage for v1.3.1 empirical A/B findings: double closing punct wrap, LaTeX escapes, and fences."""
+    # 1. Double full-width closing punctuation at line boundary (real Q11 B_compact1 failure string)
+    q11_sum = "通过构筑精准的氢键网络与静电互补性来最大化放热（ΔH° < 0）。"
+    lines_2 = rs.wrap_text(q11_sum, 182.0, 12.0, max_lines=2, bold=False)
+    for ln in lines_2:
+        assert rs.measure_text_px(ln, 12.0, bold=False) <= 182.0 + 1e-6, f"wrap_text overflowed max_px: {ln!r}"
+    fit_lines = rs._fit_lines(q11_sum, 182.0, 12.0, 2, 5)
+    assert not fit_lines[-1].endswith("..."), f"_fit_lines truncated prematurely: {fit_lines}"
+    for ln in fit_lines:
+        assert rs.measure_text_px(ln, 12.0, bold=False) <= 182.0 + 1e-6, f"_fit_lines overflowed max_px: {ln!r}"
+        assert ln.strip() not in ("）", "。", "）。"), f"Orphan closing punctuation line: {fit_lines}"
+
+    # 2. Full render pass with double closing punct + unescaped LaTeX (\times, \frac, \sum, \%, \to, \infty) + trailing comma + orphan trailing ``` fence
+    raw_messy = (
+        '{\n'
+        '  "format": "compact-1",\n'
+        '  "slug": "v131-latex-wrap-guard",\n'
+        '  "question": "Test LaTeX and wrap guards",\n'
+        '  "root": {\n'
+        '    "id": "r0",\n'
+        '    "label": "结合自由能 (ΔG°)",\n'
+        '    "summary": "静态账单 $7 \\times 16 = 112$ GB，比例 $\\frac{C}{\\sum C} = 0.1\\%$。",\n'
+        '    "detail": "Line 1\\nnext line preserved; $Z_{in} \\to \\infty$ and $\\beta \\neq 0$."\n'
+        '  },\n'
+        '  "rel": [\n'
+        '    {\n'
+        '      "id": "enthalpy_driven",\n'
+        '      "label": "焓驱动设计策略",\n'
+        '      "summary": "通过构筑精准的氢键网络与静电互补性来最大化放热（ΔH° < 0）。",\n'
+        '      "rel": "物理基础",\n'
+        '      "type": "prerequisite",\n'
+        '      "dir": "<-",\n'
+        '    },\n'
+        '    {\n'
+        '      "id": "entropy_driven",\n'
+        '      "label": "熵驱动设计策略",\n'
+        '      "summary": "通过疏水去溶剂化释放有序水分子来驱动亲和力（ΔS° > 0）。",\n'
+        '      "rel": "方案对照",\n'
+        '      "type": "contrasts",\n'
+        '      "dir": "<->"\n'
+        '    }\n'
+        '  ],\n'
+        '  "lanes": [\n'
+        '    {\n'
+        '      "title": "热力学推导",\n'
+        '      "steps": [\n'
+        '        {"id": "s1", "label": "平衡解离常数", "summary": "标准态 ΔG° = R·T·ln(Kd / c°)。", "rel": "定量映射", "type": "causes"}\n'
+        '      ]\n'
+        '    }\n'
+        '  ],\n'
+        '  "next": [\n'
+        '    ["s1", "深入标准态量纲", "为什么 ln(Kd) 隐含 1 M 标准浓度？"],\n'
+        '    ["entropy_driven", "对比疏水熵增益", "疏水基团过大会带来什么溶解度代价？"]\n'
+        '  ]\n'
+        '}\n'
+        '```\n'
+    )
+    out_d = home / "v131_guard_out"
+    proc = _run_cli(["--stdin", "--report", "--out-dir", str(out_d)], cwd, home, stdin_data=raw_messy)
+    assert proc.returncode == 0, f"v1.3.1 guard payload failed: {proc.stdout} {proc.stderr}"
+    rep = json.loads(proc.stdout)
+    assert rep["ok"] is True
+    w_joined = " | ".join(rep.get("warnings", []))
+    assert "trailing Markdown code fence" in w_joined
+    assert "LaTeX backslash" in w_joined
+    assert "trailing comma" in w_joined
+
+    saved_g = json.loads((out_d / "graph.json").read_text(encoding="utf-8"))
+    r0_node = next(n for n in saved_g["nodes"] if n["id"] == "r0")
+    # Verify \times, \frac, \to, \beta, \neq were NOT corrupted into \t, \x0c, \x08, or \n!
+    assert "\t" not in r0_node["summary"] and "\\times" in r0_node["summary"], r0_node["summary"]
+    assert "\x0c" not in r0_node["summary"] and "\\frac" in r0_node["summary"], r0_node["summary"]
+    assert "\x08" not in r0_node["detail"] and "\\beta" in r0_node["detail"] and "\\to" in r0_node["detail"], r0_node["detail"]
+    # Verify legitimate \n before 'next' remained a real newline!
+    assert "Line 1\nnext line preserved" in r0_node["detail"], r0_node["detail"]
+
+    # Clean canonical JSON must produce zero pre-parse warnings
+    clean_text, clean_warns = rs.sanitize_json_text(json.dumps({"a": "Line 1\nnext\ttab \\times ok"}))
+    assert clean_warns == [], f"Unexpected warnings on clean JSON: {clean_warns}"
+
+
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
@@ -1046,6 +1128,7 @@ def main() -> int:
         test_compact_format_and_report_contract(home, cwd)
         test_semantics_dom_svg_and_layout_bugs(home, cwd)
         test_image_flag_and_inheritance(home, cwd)
+        test_v131_wrap_latex_and_fence_guards(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
         test_repo_examples_and_installer(home, cwd)

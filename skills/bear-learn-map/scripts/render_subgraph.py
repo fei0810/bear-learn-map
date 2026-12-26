@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.0.
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.3.1.
 Outputs:
   - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
   - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.3.0"
+RENDERER_VERSION = "1.3.1"
 ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
@@ -246,14 +246,24 @@ def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold
             cur = candidate
             i += 1
         else:
-            if ch in closing_punct and cur:
-                cur += ch
-                i += 1
-                lines.append(cur.rstrip())
-                cur = ""
-                if len(lines) >= max_lines:
+            if ch in closing_punct and len(cur) >= 2:
+                if len(lines) + 1 >= max_lines:
                     break
-                continue
+                # Pull a short trailing token or character onto the next line with ch so neither line overflows max_px.
+                pull = 1
+                if cur[-1].isascii() and is_atom_char(cur[-1]):
+                    k = len(cur) - 1
+                    while k > 0 and is_atom_char(cur[k - 1]) and (len(cur) - (k - 1)) <= 6:
+                        k -= 1
+                    if k > 0:
+                        pull = len(cur) - k
+                head = cur[:-pull].rstrip()
+                tail = cur[-pull:].lstrip() + ch
+                if head and measure_text_px(tail, font_px, bold) <= max_px:
+                    lines.append(head)
+                    cur = tail
+                    i += 1
+                    continue
             if cur.strip():
                 lines.append(cur.rstrip())
                 cur = "" if ch == " " else ch
@@ -272,11 +282,16 @@ def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold
             lines[k + 1] = lines[k][-1] + lines[k + 1]
             lines[k] = lines[k][:-1].rstrip()
     if i >= len(raw) and len(lines) > 1 and len(lines[-1].strip()) == 1 and lines[-1].strip() in closing_punct:
-        lines[-2] = lines[-2] + lines[-1].strip()
-        lines.pop()
+        p_ch = lines[-1].strip()
+        if measure_text_px(lines[-2] + p_ch, font_px, bold) <= max_px:
+            lines[-2] = lines[-2] + p_ch
+            lines.pop()
+        elif len(lines[-2]) >= 2 and measure_text_px(lines[-2][-1] + p_ch, font_px, bold) <= max_px:
+            lines[-1] = lines[-2][-1] + p_ch
+            lines[-2] = lines[-2][:-1].rstrip()
     if i >= len(raw) and len(lines) > 1 and len(lines[-1].strip()) == 1 and len(lines[-2]) > 2:
         prev = lines[-2]
-        if not prev[-1].isascii():
+        if not prev[-1].isascii() and measure_text_px(prev[-1] + lines[-1], font_px, bold) <= max_px:
             lines[-2] = prev[:-1].rstrip()
             lines[-1] = prev[-1] + lines[-1]
     if i < len(raw) and lines:
@@ -290,6 +305,109 @@ def wrap_text(text: str, max_px: float, font_px: float, max_lines: int = 3, bold
 def short_text(text: str, max_px: float, font_px: float, bold: bool = False) -> str:
     wrapped = wrap_text(text, max_px, font_px, max_lines=1, bold=bold)
     return wrapped[0] if wrapped else ""
+
+
+_FENCE_WRAP_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*)\n\s*```\s*$", re.DOTALL)
+_TRAILING_FENCE_RE = re.compile(r"\n\s*```[a-zA-Z0-9_-]*\s*$")
+_AMBIGUOUS_LATEX_RE = re.compile(
+    r"^(?:"
+    r"frac|forall|fbox|flat|"
+    r"beta|binom|bar|big|Big|bigl|bigr|bullet|bot|backslash|mathbf|mathbb|boldsymbol|"
+    r"times|tau|theta|Theta|to|text|textbf|textrm|textit|tilde|top|triangle|triangleq|tfrac|"
+    r"rightarrow|Rightarrow|rho|rangle|rceil|rfloor|rm|"
+    r"neq|nabla|nu|notin|nmid"
+    r")(?![A-Za-z])"
+)
+_HEX4_RE = re.compile(r"^[0-9a-fA-F]{4}")
+
+
+def sanitize_json_text(raw_text: str) -> Tuple[str, List[str]]:
+    """Strip outer/trailing Markdown fences, escape stray LaTeX backslashes in JSON strings, and drop trailing commas."""
+    warns: List[str] = []
+    s = raw_text.strip()
+    m_wrap = _FENCE_WRAP_RE.match(s)
+    if m_wrap:
+        s = m_wrap.group(1).strip()
+        warns.append("Stripped Markdown code fence wrapper from JSON input.")
+    elif s.startswith("{") and _TRAILING_FENCE_RE.search(s):
+        s = _TRAILING_FENCE_RE.sub("", s).strip()
+        warns.append("Stripped trailing Markdown code fence from JSON input.")
+
+    out: List[str] = []
+    in_str = False
+    n = len(s)
+    i = 0
+    latex_fixes = 0
+    trailing_commas = 0
+
+    while i < n:
+        ch = s[i]
+        if not in_str:
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch == ",":
+                j = i + 1
+                while j < n and s[j] in " \t\r\n":
+                    j += 1
+                if j < n and s[j] in "}]":
+                    trailing_commas += 1
+                    i += 1
+                    continue
+            out.append(ch)
+            i += 1
+            continue
+
+        # Inside JSON string literal
+        if ch == '"':
+            in_str = False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 >= n:
+                out.append("\\\\")
+                latex_fixes += 1
+                i += 1
+                continue
+            nxt = s[i + 1]
+            if nxt in ('"', "\\", "/"):
+                out.append("\\")
+                out.append(nxt)
+                i += 2
+                continue
+            if nxt == "u" and _HEX4_RE.match(s[i + 2 : i + 6]):
+                out.append(s[i : i + 6])
+                i += 6
+                continue
+            if nxt in ("b", "f", "n", "r", "t"):
+                if _AMBIGUOUS_LATEX_RE.match(s[i + 1 : i + 16]):
+                    out.append("\\\\")
+                    latex_fixes += 1
+                    i += 1
+                    continue
+                out.append("\\")
+                out.append(nxt)
+                i += 2
+                continue
+            # Any other \X is an invalid RFC 8259 escape (e.g. \sum, \Delta, \ln, \%, \approx)
+            out.append("\\\\")
+            latex_fixes += 1
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    if latex_fixes:
+        warns.append(
+            f"Escaped {latex_fixes} unescaped LaTeX backslash sequence(s) in JSON string input (prefer plain Unicode math symbols)."
+        )
+    if trailing_commas:
+        warns.append(f"Removed {trailing_commas} trailing comma(s) before closing bracket in JSON input.")
+    return "".join(out), warns
 
 
 def _is_nonempty_str(val: Any) -> bool:
@@ -3550,13 +3668,16 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
     in_path: Optional[Path] = None
+    norm_warnings: List[str] = []
     try:
         if use_stdin:
             raw_text = sys.stdin.read()
         else:
             in_path = Path(args.input_json).expanduser().resolve()
             raw_text = in_path.read_text(encoding="utf-8")
-        raw_payload = json.loads(raw_text)
+        clean_text, pre_warns = sanitize_json_text(raw_text)
+        norm_warnings.extend(pre_warns)
+        raw_payload = json.loads(clean_text)
     except Exception as exc:
         print(json.dumps({"ok": False, "errors": [f"Failed to read JSON: {exc}"]}, ensure_ascii=False), file=sys.stderr)
         return 2
@@ -3583,7 +3704,6 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     candidate_buckets = [bucket_dir, fallback_bucket, primary_bucket]
     prev_path: Optional[Path] = None
     prev_data: Optional[Dict[str, Any]] = None
-    norm_warnings: List[str] = []
 
     if args.merge:
         merge_target, handle_gid, handle_rnd = _parse_merge_handle(args.merge)
