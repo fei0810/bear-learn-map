@@ -16,6 +16,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans G
 .kicker{font-size:12px;letter-spacing:.08em;color:var(--muted);font-weight:600}
 h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
 .q{margin:4px 0 0;color:var(--muted);font-size:13px}
+.top-ctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.act-bar{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.act-btn{padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s}
+.act-btn:hover,.act-btn:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+.rnd-bar{margin:0 auto 12px;padding:7px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rnd-lbl{font-size:12px;font-weight:700;color:var(--muted);margin-right:4px;letter-spacing:.04em}
+.rnd-pill{padding:3px 11px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+.rnd-pill:hover,.rnd-pill:focus-visible{border-color:var(--accent);outline:none}
+.rnd-pill.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.more-item.is-round-dim,.nd-card.is-round-dim{opacity:.45}
 .vr{position:absolute;opacity:0;pointer-events:none}
 .seg{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 .seg label{padding:6px 16px;border:1px solid transparent;border-radius:999px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;user-select:none}
@@ -23,15 +33,30 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .vr:focus-visible ~ .top .seg{outline:2px solid var(--accent)}
 .stage{margin:0 auto}.view{margin:0 auto}
 .src-fig{margin:0 auto 14px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:18px;display:grid;grid-template-columns:minmax(220px,1.1fr) minmax(220px,1fr);gap:16px;align-items:center}
-.src-fig.no-pins{grid-template-columns:1fr}
-.src-fig img{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0 auto;border-radius:10px;border:1px solid var(--line)}
+.src-fig.no-pins{grid-template-columns:minmax(0,1fr)}
+.src-fig-wrap{display:block;width:100%;min-width:0;padding:6px 0;text-align:center}
+.src-fig-stage{position:relative;display:inline-block;max-width:100%;min-width:0;line-height:0;vertical-align:middle}
+.src-fig img{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0;border-radius:10px;border:1px solid var(--line)}
+.fig-spot{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;line-height:1;text-decoration:none;cursor:pointer;z-index:2;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}
+.fig-spot:hover,.fig-spot:focus-visible{transform:translate(-50%,-50%) scale(1.14);background:var(--accent);outline:none;z-index:4}
+.fig-spot.on{transform:translate(-50%,-50%) scale(1.2);background:var(--clo);box-shadow:0 0 0 4px rgba(109,40,217,.32),0 2px 8px rgba(0,0,0,.4);z-index:5}
+.fig-box{position:absolute;border:2px solid var(--accent);border-radius:6px;background:rgba(59,91,219,.09);box-shadow:0 0 0 1.5px rgba(255,255,255,.86);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}
+.fig-box > span{position:absolute;top:-20px;left:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}
+.fig-box.pin-low > span{top:auto;bottom:-20px}
+.fig-box:hover,.fig-box:focus-visible{border-color:var(--clo);background:rgba(109,40,217,.12);outline:none;z-index:3}
+.fig-box.on{border-color:var(--clo);border-width:2.5px;background:rgba(109,40,217,.16);box-shadow:0 0 0 3px rgba(109,40,217,.26),0 0 0 1.5px rgba(255,255,255,.9);z-index:4}
+.fig-box.on > span{background:var(--clo)}
+.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){opacity:.46}
 .src-fig figcaption{font-size:12.5px;color:var(--muted)}
 .src-fig-title{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);margin-bottom:8px}
 .fig-pins{display:flex;flex-wrap:wrap;gap:6px}
-.fig-pin{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:12px;cursor:pointer}
+.fig-pin{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:12px;cursor:pointer;transition:border-color .15s,box-shadow .15s}
 .fig-pin:hover,.fig-pin:focus-visible{border-color:var(--accent);outline:none}
+.fig-pin.on{border-color:var(--clo);box-shadow:0 0 0 1.5px var(--clo) inset}
+.fig-num{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--onaccent);font-style:normal;font-size:10.5px;font-weight:750;line-height:1}
+.fig-pin.on .fig-num{background:var(--clo)}
 .fig-pin span{color:var(--muted);font-size:11px}
-@media (max-width:780px){.src-fig{grid-template-columns:1fr}}
+@media (max-width:780px){.src-fig{grid-template-columns:minmax(0,1fr)}}
 .more-nodes,.all-nodes{margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px}
 .more-nodes summary,.all-nodes > summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink)}
 .more-list{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
@@ -74,10 +99,14 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .hop span{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)}
 .hop em{font-style:normal;font-size:11px;font-weight:700;color:var(--onaccent);background:var(--accent);padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}
 .hop.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
-@media (max-width:760px){.stage{overflow-x:auto}.stage svg{min-width:860px}}
-.compact .top-title{display:none}.compact .top.no-seg{display:none}.compact .top{justify-content:flex-end;margin-bottom:8px}
+@media (max-width:760px){.view{overflow-x:auto}.view svg{min-width:860px}}
+.compact .top-title,.compact .act-bar,.compact .rnd-bar{display:none}.compact .top.no-seg{display:none}.compact .top{justify-content:flex-end;margin-bottom:8px}
 .compact .page{padding:0}.compact .lower{margin-top:8px}.compact .hint{display:none}
 .compact .panel{padding:12px 14px}.compact .d-sum{font-size:13px}
+.lower-single{grid-template-columns:1fr}
+
+</style>
+<style id="bgt-svg-style">
 .bgt{--paper:#FAF8F4;--card:#FFFFFF;--ink:#1B2433;--muted:#5E6A7D;--line:#DCD6CA;--edge:#8B97A8;--hero:#1E2D4F;--hero-ink:#F7F5EF;--hero-sub:#BCC6DD;--clo:#6D28D9;--new:#0369A1;--warn:#9A4108;--c0:#3B5BDB;--c1:#0A7B6E;--c2:#B45309;--c3:#B8325B}
 .bgt .paper{fill:var(--paper);stroke:var(--line)}
 .bgt .ink{fill:var(--ink)}.bgt .mut{fill:var(--muted)}.bgt .wht{fill:#fff}.bgt .onac{fill:#fff}.bgt .b{font-weight:650}
@@ -109,9 +138,12 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .bgt .edge.is-dim,.bgt .rail.is-dim,.bgt .edge-pill.is-dim{opacity:.22}
 .bgt .node.is-dim .card{stroke-opacity:.4;filter:none}
 .bgt .node.is-dim .hero{filter:none}
+.bgt .edge.is-round-dim,.bgt .rail.is-round-dim,.bgt .edge-pill.is-round-dim,.bgt .clo-row.is-round-dim{opacity:.18}
+.bgt .node.is-round-dim{opacity:.42}
+.bgt .node.is-round-dim.is-sel{opacity:1}
+.bgt .node.is-round-hit .card{stroke:var(--c0);stroke-width:2.3}
+.bgt .node.is-round-hit .hero{stroke:var(--c0);stroke-width:2.8}
 .bgt .node,.bgt .edge,.bgt .rail,.bgt .edge-pill{transition:opacity .15s ease}
-.lower-single{grid-template-columns:1fr}
-
 </style>
 </head>
 <body class="">
@@ -119,7 +151,7 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
   
   <header class="top no-seg" style="max-width:1184px">
     <div class="top-title"><div class="kicker">知识地图 · 第 1 轮</div><h1>KV Cache（键值缓存）</h1><p class="q">为什么 KV Cache 能加快生成，却更占显存？</p></div>
-    
+    <div class="top-ctrl"><div class="act-bar"><button class="act-btn" id="btn-copy-md" type="button">复制笔记</button><button class="act-btn" id="btn-dl-svg" type="button">下载 SVG</button></div></div>
   </header>
   <main class="stage" style="max-width:1184px">
 <div class="view view-focus" style="max-width:1184px">
@@ -163,30 +195,30 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 <g class="ac1"><g class="edge-pill lane" data-from="idx" data-to="d4"><rect class="pill lane" x="718.5" y="425.6" width="64.9" height="20" rx="10"/><text x="751.0" y="439.6" font-size="11.5" class="act b" text-anchor="middle">缓存内容</text></g></g>
 <g class="ac1"><g class="edge-pill lane" data-from="d4" data-to="d5"><rect class="pill lane" x="718.5" y="571.5" width="64.9" height="20" rx="10"/><text x="751.0" y="585.5" font-size="11.5" class="act b" text-anchor="middle">逐项相乘</text></g></g>
 <g class="ac1"><g class="edge-pill lane" data-from="d5" data-to="d6"><rect class="pill lane" x="718.5" y="743.5" width="64.9" height="20" rx="10"/><text x="751.0" y="757.5" font-size="11.5" class="act b" text-anchor="middle">放大瓶颈</text></g></g>
-<a href="#nd-idx" class="node-a" tabindex="-1"><g class="node" data-id="idx" tabindex="0" role="button" aria-label="KV Cache（键值缓存）"><title>KV Cache（键值缓存）
+<a href="#nd-idx" class="node-a" tabindex="-1"><g class="node" data-id="idx" data-round="1" tabindex="0" role="button" aria-label="KV Cache（键值缓存）"><title>KV Cache（键值缓存）
 自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。</title><rect class="hero" x="402.0" y="44.5" width="380" height="251" rx="20" filter="url(#sh)"/><text x="424.0" y="77.5" font-size="11" class="hero-s b" text-anchor="start" letter-spacing="1.4">核心概念</text><text x="424.0" y="111.2" font-size="22.0" class="hero-t b" text-anchor="start">KV Cache（键值缓存）</text><text x="424.0" y="133.0" font-size="12.5" class="hero-s" text-anchor="start">KV Cache</text><text x="424.0" y="163.9" font-size="13.5" class="hero-t" text-anchor="start">自回归解码时，每层保留历史词元的键和值。下一步只</text><text x="424.0" y="184.8" font-size="13.5" class="hero-t" text-anchor="start">为新词元计算 K 和 V，再用当前查询与历史及当前的</text><text x="424.0" y="205.7" font-size="13.5" class="hero-t" text-anchor="start">键和值做注意力计算。</text><text x="424.0" y="234.3" font-size="12.0" class="hero-s" text-anchor="start">类比：把已经算出的结果写在草稿纸上。做下一步时，先翻看</text><text x="424.0" y="252.3" font-size="12.0" class="hero-s" text-anchor="start">前面记下的结果。（边界：这个比喻只说明复用。对全注意力</text><text x="424.0" y="270.3" font-size="12.0" class="hero-s" text-anchor="start">来说，翻看历史本身也要花时间。）</text></g></a>
-<a href="#nd-n_ar" class="node-a" tabindex="-1"><g class="node" data-id="n_ar" tabindex="0" role="button" aria-label="自回归逐 token 生成"><title>自回归逐 token 生成
+<a href="#nd-n_ar" class="node-a" tabindex="-1"><g class="node" data-id="n_ar" data-round="1" tabindex="0" role="button" aria-label="自回归逐 token 生成"><title>自回归逐 token 生成
 模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。</title><rect class="card" x="30.0" y="48.0" width="216" height="122" rx="12" filter="url(#sh)"/><rect class="bar" x="38.0" y="60.0" width="3" height="98.0" rx="1.5"/><text x="50.0" y="76.0" font-size="14.0" class="ink b" text-anchor="start">自回归逐 token 生成</text><text x="50.0" y="98.5" font-size="12.0" class="mut" text-anchor="start">模型一次只出一个 token，再把</text><text x="50.0" y="115.9" font-size="12.0" class="mut" text-anchor="start">新 token 接回输入继续算下一</text><text x="50.0" y="133.3" font-size="12.0" class="mut" text-anchor="start">个。正因历史 token 每一步都重</text><text x="50.0" y="150.7" font-size="12.0" class="mut" text-anchor="start">复出现，缓存才有复用价值。</text></g></a>
-<a href="#nd-n_alt" class="node-a" tabindex="-1"><g class="node" data-id="n_alt" tabindex="0" role="button" aria-label="缓存的优化方法"><title>缓存的优化方法
+<a href="#nd-n_alt" class="node-a" tabindex="-1"><g class="node" data-id="n_alt" data-round="1" tabindex="0" role="button" aria-label="缓存的优化方法"><title>缓存的优化方法
 减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。</title><rect class="card" x="30.0" y="188.0" width="216" height="122" rx="12" filter="url(#sh)"/><rect class="bar" x="38.0" y="200.0" width="3" height="98.0" rx="1.5"/><text x="50.0" y="216.0" font-size="14.0" class="ink b" text-anchor="start">缓存的优化方法</text><text x="50.0" y="238.5" font-size="12.0" class="mut" text-anchor="start">减少 KV 头数、降低存储精度或</text><text x="50.0" y="255.9" font-size="12.0" class="mut" text-anchor="start">限制保留的历史长度，都能缩小</text><text x="50.0" y="273.3" font-size="12.0" class="mut" text-anchor="start">缓存。分页管理则主要减少实际</text><text x="50.0" y="290.7" font-size="12.0" class="mut" text-anchor="start">分配时浪费的空间。</text></g></a>
-<a href="#nd-n_quad" class="node-a" tabindex="-1"><g class="node" data-id="n_quad" tabindex="0" role="button" aria-label="注意力的计算量"><title>注意力的计算量
+<a href="#nd-n_quad" class="node-a" tabindex="-1"><g class="node" data-id="n_quad" data-round="1" tabindex="0" role="button" aria-label="注意力的计算量"><title>注意力的计算量
 在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。</title><rect class="card" x="938.0" y="109.0" width="216" height="122" rx="12" filter="url(#sh)"/><rect class="bar" x="946.0" y="121.0" width="3" height="98.0" rx="1.5"/><text x="958.0" y="137.0" font-size="14.0" class="ink b" text-anchor="start">注意力的计算量</text><text x="958.0" y="159.5" font-size="12.0" class="mut" text-anchor="start">在标准因果自注意力中，长度为</text><text x="958.0" y="176.9" font-size="12.0" class="mut" text-anchor="start">n 的整段前缀有约 n²/2 对有效</text><text x="958.0" y="194.3" font-size="12.0" class="mut" text-anchor="start">的查询和键。若每次都重算整个</text><text x="958.0" y="211.7" font-size="12.0" class="mut" text-anchor="start">前缀，这些配对就会重复计算。</text></g></a>
-<a href="#nd-d1" class="node-a" tabindex="-1"><g class="node ac0" data-id="d1" tabindex="0" role="button" aria-label="复用历史结果"><title>复用历史结果
+<a href="#nd-d1" class="node-a" tabindex="-1"><g class="node ac0" data-id="d1" data-round="1" tabindex="0" role="button" aria-label="复用历史结果"><title>复用历史结果
 在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。</title><rect class="card step" x="297.0" y="455.6" width="272" height="106" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="479.6" r="10"/><text x="321.0" y="483.8" font-size="12" class="onac b" text-anchor="middle">1</text><text x="341.0" y="484.3" font-size="14.0" class="ink b" text-anchor="start">复用历史结果</text><text x="311.0" y="507.6" font-size="12.0" class="mut" text-anchor="start">在因果注意力中，新词元不会改变历史词元</text><text x="311.0" y="525.0" font-size="12.0" class="mut" text-anchor="start">已有的键和值。保存它们以后，每步只需计</text><text x="311.0" y="542.4" font-size="12.0" class="mut" text-anchor="start">算新词元的 K 和 V。</text></g></a>
-<a href="#nd-d2" class="node-a" tabindex="-1"><g class="node ac0" data-id="d2" tabindex="0" role="button" aria-label="仍需读取多少历史"><title>仍需读取多少历史
+<a href="#nd-d2" class="node-a" tabindex="-1"><g class="node ac0" data-id="d2" data-round="1" tabindex="0" role="button" aria-label="仍需读取多少历史"><title>仍需读取多少历史
 固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。</title><rect class="card step" x="297.0" y="601.5" width="272" height="89" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="625.5" r="10"/><text x="321.0" y="629.8" font-size="12" class="onac b" text-anchor="middle">2</text><text x="341.0" y="630.3" font-size="14.0" class="ink b" text-anchor="start">仍需读取多少历史</text><text x="311.0" y="653.5" font-size="12.0" class="mut" text-anchor="start">固定模型结构，比较全前缀重算和使用缓存</text><text x="311.0" y="670.9" font-size="12.0" class="mut" text-anchor="start">的单步解码。</text></g></a>
-<a href="#nd-d3" class="node-a" tabindex="-1"><g class="node ac0" data-id="d3" tabindex="0" role="button" aria-label="延迟与吞吐"><title>延迟与吞吐
+<a href="#nd-d3" class="node-a" tabindex="-1"><g class="node ac0" data-id="d3" data-round="1" tabindex="0" role="button" aria-label="延迟与吞吐"><title>延迟与吞吐
 省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。</title><rect class="card step" x="297.0" y="730.5" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="321.0" cy="754.5" r="10"/><text x="321.0" y="758.8" font-size="12" class="onac b" text-anchor="middle">3</text><text x="341.0" y="759.3" font-size="14.0" class="ink b" text-anchor="start">延迟与吞吐</text><text x="311.0" y="782.5" font-size="12.0" class="mut" text-anchor="start">省去重复计算通常能缩短生成时间。长上下</text><text x="311.0" y="799.9" font-size="12.0" class="mut" text-anchor="start">文中，读取大量历史键值也可能成为瓶颈，</text><text x="311.0" y="817.3" font-size="12.0" class="mut" text-anchor="start">实际收益取决于硬件与负载。</text><rect class="chip clo" x="311.0" y="830.8" width="46.5" height="18" rx="9"/><text x="334.2" y="843.2" font-size="10.5" class="chip-t clo b" text-anchor="middle">回扣 2</text></g></a>
-<a href="#nd-d4" class="node-a" tabindex="-1"><g class="node ac1" data-id="d4" tabindex="0" role="button" aria-label="缓存里存了什么"><title>缓存里存了什么
+<a href="#nd-d4" class="node-a" tabindex="-1"><g class="node ac1" data-id="d4" data-round="1" tabindex="0" role="button" aria-label="缓存里存了什么"><title>缓存里存了什么
 每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。</title><rect class="card step" x="615.0" y="455.6" width="272" height="106" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="479.6" r="10"/><text x="639.0" y="483.8" font-size="12" class="onac b" text-anchor="middle">1</text><text x="659.0" y="484.3" font-size="14.0" class="ink b" text-anchor="start">缓存里存了什么</text><text x="629.0" y="507.6" font-size="12.0" class="mut" text-anchor="start">每层分别保存 K 和 V。对普通等长批次，两</text><text x="629.0" y="525.0" font-size="12.0" class="mut" text-anchor="start">份张量的形状都是 [批量，KV 头数，已存词</text><text x="629.0" y="542.4" font-size="12.0" class="mut" text-anchor="start">元数，头维度]。</text></g></a>
-<a href="#nd-d5" class="node-a" tabindex="-1"><g class="node ac1" data-id="d5" tabindex="0" role="button" aria-label="算清显存账单"><title>算清显存账单
+<a href="#nd-d5" class="node-a" tabindex="-1"><g class="node ac1" data-id="d5" data-round="1" tabindex="0" role="button" aria-label="算清显存账单"><title>算清显存账单
 等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</title><rect class="card step" x="615.0" y="601.5" width="272" height="132" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="625.5" r="10"/><text x="639.0" y="629.8" font-size="12" class="onac b" text-anchor="middle">2</text><text x="659.0" y="630.3" font-size="14.0" class="ink b" text-anchor="start">算清显存账单</text><text x="629.0" y="653.5" font-size="12.0" class="mut" text-anchor="start">等长、全注意力且各层配置相同时，缓存字</text><text x="629.0" y="670.9" font-size="12.0" class="mut" text-anchor="start">节数 = 2 × 层数 × KV 头数 × 头维度 ×</text><text x="629.0" y="688.3" font-size="12.0" class="mut" text-anchor="start">词元数 × 批量 × 每个元素的字节数。</text><rect class="chip clo" x="629.0" y="701.8" width="46.5" height="18" rx="9"/><text x="652.2" y="714.2" font-size="10.5" class="chip-t clo b" text-anchor="middle">回扣 1</text></g></a>
-<a href="#nd-d6" class="node-a" tabindex="-1"><g class="node ac1" data-id="d6" tabindex="0" role="button" aria-label="长上下文与并发"><title>长上下文与并发
+<a href="#nd-d6" class="node-a" tabindex="-1"><g class="node ac1" data-id="d6" data-round="1" tabindex="0" role="button" aria-label="长上下文与并发"><title>长上下文与并发
 其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。</title><rect class="card step" x="615.0" y="773.5" width="272" height="106" rx="12" filter="url(#sh)"/><circle class="acf" cx="639.0" cy="797.5" r="10"/><text x="639.0" y="801.8" font-size="12" class="onac b" text-anchor="middle">3</text><text x="659.0" y="802.3" font-size="14.0" class="ink b" text-anchor="start">长上下文与并发</text><text x="629.0" y="825.5" font-size="12.0" class="mut" text-anchor="start">其他条件相同，不共享前缀时，缓存长度或</text><text x="629.0" y="842.9" font-size="12.0" class="mut" text-anchor="start">批量翻倍，理论缓存容量也翻倍。两项同时</text><text x="629.0" y="860.3" font-size="12.0" class="mut" text-anchor="start">翻倍，容量变成四倍。</text></g></a>
 </svg>
 
 </div>
-<details class="all-nodes" style="max-width:1184px"><summary>全部节点详情索引（10 个节点，无脚本亦可逐项阅读）</summary><div class="nd-grid"><details id="nd-idx" class="nd-card" open><summary>KV Cache（键值缓存）<span class="nd-role">核心概念</span></summary><div class="nd-body"><p class="nd-meta">KV Cache</p><p>自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。</p><p class="nd-meta">关联关系：← 自回归逐 token 生成（运行前提） ； ← 注意力的计算量（浪费的来源） ； ↔ 缓存的优化方法（替代与优化） ； → 复用历史结果（省掉重算） ； → 缓存里存了什么（缓存内容）</p><p class="nd-meta">类比：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）</p><div class="nd-q">追问：结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。</div></div></details><details id="nd-n_ar" class="nd-card" open><summary>自回归逐 token 生成<span class="nd-role">相关概念 · 运行前提</span></summary><div class="nd-body"><p class="nd-meta">Autoregressive Decoding</p><p>模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（运行前提）</p><div class="nd-q">追问：结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。</div></div></details><details id="nd-n_quad" class="nd-card" open><summary>注意力的计算量<span class="nd-role">相关概念 · 浪费的来源</span></summary><div class="nd-body"><p class="nd-meta">Quadratic Attention Cost</p><p>在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（浪费的来源）</p><div class="nd-q">追问：结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。</div></div></details><details id="nd-n_alt" class="nd-card" open><summary>缓存的优化方法<span class="nd-role">相关概念 · 替代与优化</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Optimizations</p><p>减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。</p><p class="nd-meta">关联关系：↔ KV Cache（键值缓存）（替代与优化）</p><div class="nd-q">追问：MQA/GQA、KV 量化、PagedAttention、滑窗与丢弃策略分别怎么省显存，各自牺牲了什么？</div></div></details><details id="nd-d1" class="nd-card" open><summary>复用历史结果<span class="nd-role">路径 1 · 为什么快 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">Recompute vs Reuse</p><p>在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（省掉重算） ； → 仍需读取多少历史（量化收益）</p><div class="nd-q">追问：沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d2" class="nd-card" open><summary>仍需读取多少历史<span class="nd-role">路径 1 · 为什么快 · 第 2 步</span></summary><div class="nd-body"><p class="nd-meta">Per-step Complexity</p><p>固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。</p><p class="nd-meta">口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。</p><p class="nd-meta">关联关系：← 复用历史结果（量化收益） ； → 延迟与吞吐（落到延迟）</p><div class="nd-q">追问：固定模型结构，区分历史 K/V 投影和注意力打分。每生成一个 token，有缓存和没有缓存时分别需要多少计算？</div></div></details><details id="nd-d3" class="nd-card" open><summary>延迟与吞吐<span class="nd-role">路径 1 · 为什么快 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Latency &amp; Throughput Gain</p><p>省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。</p><p class="nd-meta">关联关系：← 仍需读取多少历史（落到延迟）</p><div class="nd-q">追问：沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d4" class="nd-card" open><summary>缓存里存了什么<span class="nd-role">路径 2 · 为什么贵 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">What Is Cached</p><p>每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（缓存内容） ； → 算清显存账单（逐项相乘）</p><div class="nd-q">追问：沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d5" class="nd-card" open><summary>算清显存账单<span class="nd-role">路径 2 · 为什么贵 · 第 2 步</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Memory Formula</p><p>等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</p><p class="nd-meta">成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。</p><p class="nd-meta">关联关系：← 缓存里存了什么（逐项相乘） ； → 长上下文与并发（放大瓶颈）</p><div class="nd-q">追问：把 KV Cache 的显存公式代入一个具体模型配置，逐项算一遍，并对比 4k/32k/128k 上下文各要多少显存。</div></div></details><details id="nd-d6" class="nd-card" open><summary>长上下文与并发<span class="nd-role">路径 2 · 为什么贵 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Context &amp; Batch Amplification</p><p>其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。</p><p class="nd-meta">关联关系：← 算清显存账单（放大瓶颈）</p><div class="nd-q">追问：沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？</div></div></details></div></details>
+<details class="all-nodes" style="max-width:1184px"><summary>全部节点详情索引（10 个节点，无脚本亦可逐项阅读）</summary><div class="nd-grid"><details id="nd-idx" class="nd-card" data-round="1" open><summary>KV Cache（键值缓存）<span class="nd-role">核心概念</span></summary><div class="nd-body"><p class="nd-meta">KV Cache</p><p>自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。</p><p class="nd-meta">关联关系：← 自回归逐 token 生成（运行前提） ； ← 注意力的计算量（浪费的来源） ； ↔ 缓存的优化方法（替代与优化） ； → 复用历史结果（省掉重算） ； → 缓存里存了什么（缓存内容）</p><p class="nd-meta">类比：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）</p><div class="nd-q">追问：结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。</div></div></details><details id="nd-n_ar" class="nd-card" data-round="1" open><summary>自回归逐 token 生成<span class="nd-role">相关概念 · 运行前提</span></summary><div class="nd-body"><p class="nd-meta">Autoregressive Decoding</p><p>模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（运行前提）</p><div class="nd-q">追问：结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。</div></div></details><details id="nd-n_quad" class="nd-card" data-round="1" open><summary>注意力的计算量<span class="nd-role">相关概念 · 浪费的来源</span></summary><div class="nd-body"><p class="nd-meta">Quadratic Attention Cost</p><p>在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（浪费的来源）</p><div class="nd-q">追问：结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。</div></div></details><details id="nd-n_alt" class="nd-card" data-round="1" open><summary>缓存的优化方法<span class="nd-role">相关概念 · 替代与优化</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Optimizations</p><p>减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。</p><p class="nd-meta">关联关系：↔ KV Cache（键值缓存）（替代与优化）</p><div class="nd-q">追问：MQA/GQA、KV 量化、PagedAttention、滑窗与丢弃策略分别怎么省显存，各自牺牲了什么？</div></div></details><details id="nd-d1" class="nd-card" data-round="1" open><summary>复用历史结果<span class="nd-role">路径 1 · 为什么快 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">Recompute vs Reuse</p><p>在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（省掉重算） ； → 仍需读取多少历史（量化收益）</p><div class="nd-q">追问：沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d2" class="nd-card" data-round="1" open><summary>仍需读取多少历史<span class="nd-role">路径 1 · 为什么快 · 第 2 步</span></summary><div class="nd-body"><p class="nd-meta">Per-step Complexity</p><p>固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。</p><p class="nd-meta">口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。</p><p class="nd-meta">关联关系：← 复用历史结果（量化收益） ； → 延迟与吞吐（落到延迟）</p><div class="nd-q">追问：固定模型结构，区分历史 K/V 投影和注意力打分。每生成一个 token，有缓存和没有缓存时分别需要多少计算？</div></div></details><details id="nd-d3" class="nd-card" data-round="1" open><summary>延迟与吞吐<span class="nd-role">路径 1 · 为什么快 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Latency &amp; Throughput Gain</p><p>省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。</p><p class="nd-meta">关联关系：← 仍需读取多少历史（落到延迟）</p><div class="nd-q">追问：沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d4" class="nd-card" data-round="1" open><summary>缓存里存了什么<span class="nd-role">路径 2 · 为什么贵 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">What Is Cached</p><p>每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（缓存内容） ； → 算清显存账单（逐项相乘）</p><div class="nd-q">追问：沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d5" class="nd-card" data-round="1" open><summary>算清显存账单<span class="nd-role">路径 2 · 为什么贵 · 第 2 步</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Memory Formula</p><p>等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</p><p class="nd-meta">成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。</p><p class="nd-meta">关联关系：← 缓存里存了什么（逐项相乘） ； → 长上下文与并发（放大瓶颈）</p><div class="nd-q">追问：把 KV Cache 的显存公式代入一个具体模型配置，逐项算一遍，并对比 4k/32k/128k 上下文各要多少显存。</div></div></details><details id="nd-d6" class="nd-card" data-round="1" open><summary>长上下文与并发<span class="nd-role">路径 2 · 为什么贵 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Context &amp; Batch Amplification</p><p>其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。</p><p class="nd-meta">关联关系：← 算清显存账单（放大瓶颈）</p><div class="nd-q">追问：沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？</div></div></details></div></details>
   </main>
   <section class="lower" style="max-width:1184px">
     <article class="panel" aria-live="polite"><h3>详情</h3><div id="detail"><div class="d-kicker" id="d-kicker">核心概念</div><h2 class="d-title" id="d-title">KV Cache（键值缓存）</h2><div class="d-en" id="d-en">KV Cache</div><div class="d-src" id="d-src" hidden></div><p class="d-sum" id="d-sum">自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。</p><p class="d-detail" id="d-detail" hidden></p><div class="d-note" id="d-note">类比：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）</div><div class="d-warn" id="d-warn" hidden></div><div class="d-ask"><input id="d-q" type="text" readonly value="结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。" aria-label="复制追问"/><button class="btn" id="d-copy" type="button">复制追问</button></div></div><div class="hint">点击图中任意卡片查看详情，再复制追问发给助手即可继续。</div></article>
@@ -195,22 +227,98 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 </div>
 <script>
 (function () {
-  var DATA = {"idx": {"label": "KV Cache（键值缓存）", "english": "KV Cache", "summary": "自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。", "detail": "", "analogy": "把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。", "limit": "这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。", "kicker": "核心概念", "unverified": [], "source_ref": "", "prompt": "结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。"}, "n_ar": {"label": "自回归逐 token 生成", "english": "Autoregressive Decoding", "summary": "模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 运行前提", "unverified": [], "source_ref": "", "prompt": "结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。"}, "n_quad": {"label": "注意力的计算量", "english": "Quadratic Attention Cost", "summary": "在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 浪费的来源", "unverified": [], "source_ref": "", "prompt": "结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。"}, "n_alt": {"label": "缓存的优化方法", "english": "KV Cache Optimizations", "summary": "减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 替代与优化", "unverified": [], "source_ref": "", "prompt": "MQA/GQA、KV 量化、PagedAttention、滑窗与丢弃策略分别怎么省显存，各自牺牲了什么？"}, "d1": {"label": "复用历史结果", "english": "Recompute vs Reuse", "summary": "在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 1 步", "unverified": [], "source_ref": "", "prompt": "沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？"}, "d2": {"label": "仍需读取多少历史", "english": "Per-step Complexity", "summary": "固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。", "detail": "口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 2 步", "unverified": [], "source_ref": "", "prompt": "固定模型结构，区分历史 K/V 投影和注意力打分。每生成一个 token，有缓存和没有缓存时分别需要多少计算？"}, "d3": {"label": "延迟与吞吐", "english": "Latency & Throughput Gain", "summary": "省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 3 步", "unverified": [], "source_ref": "", "prompt": "沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？"}, "d4": {"label": "缓存里存了什么", "english": "What Is Cached", "summary": "每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 1 步", "unverified": [], "source_ref": "", "prompt": "沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？"}, "d5": {"label": "算清显存账单", "english": "KV Cache Memory Formula", "summary": "等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。", "detail": "成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 2 步", "unverified": [], "source_ref": "", "prompt": "把 KV Cache 的显存公式代入一个具体模型配置，逐项算一遍，并对比 4k/32k/128k 上下文各要多少显存。"}, "d6": {"label": "长上下文与并发", "english": "Context & Batch Amplification", "summary": "其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 3 步", "unverified": [], "source_ref": "", "prompt": "沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？"}};
+  var DATA = {"idx": {"label": "KV Cache（键值缓存）", "english": "KV Cache", "summary": "自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。", "detail": "", "analogy": "把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。", "limit": "这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。", "kicker": "核心概念", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。"}, "n_ar": {"label": "自回归逐 token 生成", "english": "Autoregressive Decoding", "summary": "模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 运行前提", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。"}, "n_quad": {"label": "注意力的计算量", "english": "Quadratic Attention Cost", "summary": "在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 浪费的来源", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。"}, "n_alt": {"label": "缓存的优化方法", "english": "KV Cache Optimizations", "summary": "减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 替代与优化", "unverified": [], "source_ref": "", "round": 1, "prompt": "MQA/GQA、KV 量化、PagedAttention、滑窗与丢弃策略分别怎么省显存，各自牺牲了什么？"}, "d1": {"label": "复用历史结果", "english": "Recompute vs Reuse", "summary": "在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 1 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？"}, "d2": {"label": "仍需读取多少历史", "english": "Per-step Complexity", "summary": "固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。", "detail": "口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 2 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "固定模型结构，区分历史 K/V 投影和注意力打分。每生成一个 token，有缓存和没有缓存时分别需要多少计算？"}, "d3": {"label": "延迟与吞吐", "english": "Latency & Throughput Gain", "summary": "省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 3 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？"}, "d4": {"label": "缓存里存了什么", "english": "What Is Cached", "summary": "每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 1 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？"}, "d5": {"label": "算清显存账单", "english": "KV Cache Memory Formula", "summary": "等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。", "detail": "成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 2 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "把 KV Cache 的显存公式代入一个具体模型配置，逐项算一遍，并对比 4k/32k/128k 上下文各要多少显存。"}, "d6": {"label": "长上下文与并发", "english": "Context & Batch Amplification", "summary": "其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 3 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？"}};
+  var MD_NOTES = "# KV Cache（键值缓存） (KV Cache)\n\n> **问题**：为什么 KV Cache 能加快生成，却更占显存？\n> 第 1 轮（共 10 个节点）\n\n## 核心概念\n\n- **KV Cache（键值缓存）**：自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。\n  - **类比**：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）\n\n## 相关概念\n\n- ← [运行前提] **自回归逐 token 生成** (Autoregressive Decoding)：模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。\n- ↔ [替代与优化] **缓存的优化方法** (KV Cache Optimizations)：减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。\n- ← [浪费的来源] **注意力的计算量** (Quadratic Attention Cost)：在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。\n\n## 深入路径\n\n### 路径 1：为什么快\n\n1. → [省掉重算] **复用历史结果** (Recompute vs Reuse)：在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。\n2. → [量化收益] **仍需读取多少历史** (Per-step Complexity)：固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。\n   - **深入解析**：口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。\n3. → [落到延迟] **延迟与吞吐** (Latency & Throughput Gain)：省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。\n\n### 路径 2：为什么贵\n\n1. → [缓存内容] **缓存里存了什么** (What Is Cached)：每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。\n2. → [逐项相乘] **算清显存账单** (KV Cache Memory Formula)：等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。\n   - **深入解析**：成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。\n3. → [放大瓶颈] **长上下文与并发** (Context & Batch Amplification)：其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。\n\n## 回扣与交汇\n\n- **算清显存账单** → **延迟与吞吐**：同一份缓存的两个面\n- **延迟与吞吐** → **KV Cache（键值缓存）**：回扣：快在省重算\n\n## 下一步追问建议\n\n- [ ] **算清显存账单** *（推荐）*：把 KV Cache 的显存公式代入一个具体模型配置，逐项算一遍，并对比 4k/32k/128k 上下文各要多少显存。\n- [ ] **推导复杂度差**：固定模型结构，区分历史 K/V 投影和注意力打分。每生成一个 token，有缓存和没有缓存时分别需要多少计算？\n- [ ] **优化缓存的四条路**：MQA/GQA、KV 量化、PagedAttention、滑窗与丢弃策略分别怎么省显存，各自牺牲了什么？\n";
+  var SVG_BASE = "kv-cache-speed-vs-memory-r1";
   var nodeLinks = [].slice.call(document.querySelectorAll('.bgt .node-a'));
   var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
   var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail[data-from], .bgt .edge-pill'));
   var clos = [].slice.call(document.querySelectorAll('.bgt .clo-row'));
-  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item, .fig-pin'));
+  var hopBtns = [].slice.call(document.querySelectorAll('.hop, .more-item, .fig-pin, .fig-spot, .fig-box'));
+  var figStage = document.getElementById('fig-stage');
+  var figSpots = [].slice.call(document.querySelectorAll('.fig-spot, .fig-box'));
+  var rndPills = [].slice.call(document.querySelectorAll('.rnd-pill'));
+  var roundCards = [].slice.call(document.querySelectorAll('.more-item[data-round], .nd-card[data-round]'));
   var copyLabel = "复制追问", doneLabel = "已复制";
+  var copyMdLabel = "复制笔记", doneMdLabel = "已复制笔记";
   var srcPrefix = "原图位置：";
   function $(id) { return document.getElementById(id); }
   function setText(id, v) { var e = $(id); if (!e) return; e.textContent = v || ''; e.hidden = !v; }
+  function copyText(txt, btn, okText, origText) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () {
+        if (btn) { btn.textContent = okText; setTimeout(function () { btn.textContent = origText; }, 1800); }
+      }, function () { fallbackCopy(txt, btn, okText, origText); });
+      return;
+    }
+    fallbackCopy(txt, btn, okText, origText);
+  }
+  function fallbackCopy(txt, btn, okText, origText) {
+    var ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try {
+      if (document.execCommand && document.execCommand('copy') && btn) {
+        btn.textContent = okText; setTimeout(function () { btn.textContent = origText; }, 1800);
+      }
+    } catch (err) {}
+    document.body.removeChild(ta);
+  }
   if (location.hash === '#overview' && $('vr-overview')) { $('vr-overview').checked = true; }
+  function setRoundFilter(rVal) {
+    rndPills.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rnd') === rVal); });
+    if (rVal === 'all') {
+      nodes.forEach(function (n) { n.classList.remove('is-round-dim', 'is-round-hit'); });
+      lines.forEach(function (l) { l.classList.remove('is-round-dim'); });
+      clos.forEach(function (c) { c.classList.remove('is-round-dim'); });
+      roundCards.forEach(function (c) { c.classList.remove('is-round-dim'); });
+      return;
+    }
+    var targetR = parseInt(rVal, 10) || 1;
+    var firstHit = null;
+    nodes.forEach(function (n) {
+      var nr = parseInt(n.getAttribute('data-round') || '1', 10);
+      var hit = (nr === targetR);
+      if (hit && !firstHit) firstHit = n.getAttribute('data-id');
+      n.classList.toggle('is-round-hit', hit);
+      n.classList.toggle('is-round-dim', !hit);
+    });
+    function edgeMatchesRound(f, t) {
+      var rf = (DATA[f] && DATA[f].round) || 1, rt = (DATA[t] && DATA[t].round) || 1;
+      if (targetR === 1) return rf === 1 && rt === 1;
+      return (rf === targetR && rt <= targetR) || (rt === targetR && rf <= targetR);
+    }
+    lines.forEach(function (l) {
+      var f = l.getAttribute('data-from'), t = l.getAttribute('data-to');
+      l.classList.toggle('is-round-dim', !edgeMatchesRound(f, t));
+    });
+    clos.forEach(function (c) {
+      var f = c.getAttribute('data-from'), t = c.getAttribute('data-to');
+      c.classList.toggle('is-round-dim', !edgeMatchesRound(f, t));
+    });
+    roundCards.forEach(function (c) {
+      var cr = parseInt(c.getAttribute('data-round') || '1', 10);
+      c.classList.toggle('is-round-dim', cr !== targetR);
+    });
+    if (firstHit && DATA[firstHit]) showDetailOnly(firstHit);
+  }
+  function showDetailOnly(id) {
+    var p = DATA[id]; if (!p) return;
+    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english);
+    setText('d-src', p.source_ref ? (srcPrefix + p.source_ref) : '');
+    setText('d-sum', p.summary); setText('d-detail', p.detail);
+    var note = ''; if (p.analogy) { note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }
+    setText('d-note', note ? ("类比" + ': ' + note) : '');
+    setText('d-warn', p.unverified.length ? ('[' + "待核验" + '] ' + p.unverified.join('; ')) : '');
+    $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
+  }
   function clearSel() {
     nodes.forEach(function (n) { n.classList.remove('is-sel', 'is-dim'); });
     lines.forEach(function (l) { l.classList.remove('is-dim'); });
     clos.forEach(function (c) { c.classList.remove('is-active'); });
     hopBtns.forEach(function (b) { b.classList.remove('on'); });
+    if (figStage) figStage.classList.remove('has-sel');
   }
   function select(id) {
     var p = DATA[id]; if (!p) return;
@@ -230,14 +338,14 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
       n.classList.toggle('is-sel', k === id);
       n.classList.toggle('is-dim', !rel[k]);
     });
-    hopBtns.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-node') === id); });
-    setText('d-kicker', p.kicker); setText('d-title', p.label); setText('d-en', p.english);
-    setText('d-src', p.source_ref ? (srcPrefix + p.source_ref) : '');
-    setText('d-sum', p.summary); setText('d-detail', p.detail);
-    var note = ''; if (p.analogy) { note = p.analogy; if (p.limit) note += ' (' + p.limit + ')'; }
-    setText('d-note', note ? ("类比" + ': ' + note) : '');
-    setText('d-warn', p.unverified.length ? ('[' + "待核验" + '] ' + p.unverified.join('; ')) : '');
-    $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
+    var anySpotHit = false;
+    hopBtns.forEach(function (b) {
+      var hit = (b.getAttribute('data-node') === id);
+      b.classList.toggle('on', hit);
+      if (hit && (b.classList.contains('fig-spot') || b.classList.contains('fig-box'))) anySpotHit = true;
+    });
+    if (figStage) figStage.classList.toggle('has-sel', anySpotHit && figSpots.length > 1);
+    showDetailOnly(id);
   }
   nodeLinks.forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); });
@@ -251,16 +359,56 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
   hopBtns.forEach(function (b) {
     b.addEventListener('click', function (e) { e.preventDefault(); select(b.getAttribute('data-node')); });
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') clearSel(); });
+  rndPills.forEach(function (b) {
+    b.addEventListener('click', function () { setRoundFilter(b.getAttribute('data-rnd') || 'all'); });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { clearSel(); if (rndPills.length) setRoundFilter('all'); }
+  });
   $('d-copy').addEventListener('click', function () {
     var q = $('d-q'), btn = $('d-copy');
     if (typeof window.sendPrompt === 'function') { window.sendPrompt(q.value); return; }
     q.focus(); q.select();
-    try { if (document.execCommand && document.execCommand('copy')) btn.textContent = doneLabel; } catch (err) {}
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(q.value).then(function () { btn.textContent = doneLabel; }, function () {});
-    }
+    copyText(q.value, btn, doneLabel, copyLabel);
   });
+  if ($('btn-copy-md')) {
+    $('btn-copy-md').addEventListener('click', function () {
+      copyText(MD_NOTES, $('btn-copy-md'), doneMdLabel, copyMdLabel);
+    });
+  }
+  if ($('btn-dl-svg')) {
+    $('btn-dl-svg').addEventListener('click', function () {
+      var activeSvg = null;
+      var views = [].slice.call(document.querySelectorAll('.view'));
+      for (var i = 0; i < views.length; i++) {
+        if (getComputedStyle(views[i]).display !== 'none') {
+          activeSvg = views[i].querySelector('svg.bgt');
+          if (activeSvg) break;
+        }
+      }
+      if (!activeSvg) activeSvg = document.querySelector('svg.bgt');
+      if (!activeSvg) return;
+      var clone = activeSvg.cloneNode(true);
+      [].slice.call(clone.querySelectorAll('.is-sel,.is-dim,.is-round-dim,.is-round-hit,.is-active')).forEach(function (el) {
+        el.classList.remove('is-sel', 'is-dim', 'is-round-dim', 'is-round-hit', 'is-active');
+      });
+      var styleSrc = $('bgt-svg-style');
+      if (styleSrc && !clone.querySelector('style')) {
+        var st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+        st.textContent = styleSrc.textContent;
+        clone.insertBefore(st, clone.firstChild);
+      }
+      var isOverview = ($('vr-overview') && $('vr-overview').checked);
+      var fname = SVG_BASE + (isOverview ? '-overview.svg' : '.svg');
+      var xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+      var blob = new Blob([xml], {type: 'image/svg+xml;charset=utf-8'});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    });
+  }
 })();
 </script>
 </body>
