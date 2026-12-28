@@ -32,7 +32,7 @@
 - **深入路径**（下方彩色分栏）：按“第 1、2、3 步”往下讲，直接回答你的问题；多条路径共用的概念会标“与路径 N 共用”；
 - **渐进详情与智能追问**：卡片正面保留精炼要点，点击展开可查看关键节点的推导、算例或边界（`detail`），并自动基于相邻边关系生成有针对性的追问；
 - **读图原图对照、坐标热区与 PDF 单页抽图**：传入通路图、框图、流程图时标明每个节点对应的原图位置（`source_ref`），支持可选 `0–100` 百分比坐标锚点/区域框（`pin`）实现“原图编号热区 ↔ 图谱节点”双向点击高亮；支持 `--image` 嵌入本地位图（`> 2 MB` Retina 高清截图自动缩放到 `<= 1600px`）、`--pdf <file.pdf> [--page N] [--crop x1,y1,x2,y2]` 直接从本地论文/课件 PDF 抽图嵌入，以及可选 `--grid-preview` 生成零外边距 `0–100%` 刻度参考图辅助多栏/密集原理图精准落点；
-- **不可变多轮快照、轮次轨迹筛选与一键笔记/SVG 导出**：每轮写出不可变 `<slug>-r<N>.html`/`.svg` 快照（历史对话链接不被下轮覆盖），页面内自带纯 CSS“聚焦视图 / 完整图谱”切换、多轮演进轨迹筛选（`全部 / 第 1 轮 / 第 2 轮新增…`）以及一键「复制笔记」（结构化 Markdown）与「下载 SVG」（CLI 亦支持 `--export-md`），禁用脚本也可通过卡片锚点直达底部全节点 `<details>` 折叠卡片；
+- **单文件持续迭代、伴随详情栏、轮次轨迹与一键笔记/SVG 导出**：每个主题默认维护唯一 `<slug>.html` 原地迭代（不产生多份 `-r1..-rN.html` 碎片；需分轮快照时可显式加 `--keep-history`），宽屏自带右侧吸顶详情栏、窄屏点击即弹底部悬浮详情抽屉；第 2 轮起内嵌纯 CSS“聚焦视图 / 完整图谱”切换与历史轮次子图（点顶部「轮次轨迹」一键回看任意轮次，完结轮支持零节点 `{"terminal": true}` 收尾并默认展示完整图谱），自带一键「复制笔记」（结构化 Markdown）与「下载 SVG」（CLI 亦支持 `--export-md`），禁用脚本也可通过卡片锚点直达底部全节点 `<details>` 折叠卡片；
 - **单次生成与深浅色自适应**：`--report` 一次完成校验、防重叠门禁、渲染与大纲输出，支持结构紧凑格式 `compact-1`（实测省约 25%–35% 模型输出 token），全程仅依赖 Python 3.9+ 标准库。
 
 ---
@@ -82,10 +82,10 @@ AI 输出第 1 轮图文结果后，会在末尾弹出 2–4 个分支选项卡�
 
 | 运行环境 | 图表输出方式 | 后续问题选择方式 | 兼容说明 |
 | :--- | :--- | :--- | :--- |
-| **Antigravity** | 通过 `--out-dir "<artifact_dir>" --report` 直接写盘（避免模型复写整份 HTML），轻量图谱可内嵌展示 | 使用原生 **`ask_question`** 单选卡片 | 自动跟随系统深浅色，每轮生成不可变 `-r<N>.html` |
-| **DeepSeek Harness (DSH)** | 精炼结论 + 可点击 `-r<N>.html` 链接，同时通过 `present` 交付 `.html` 和 `.svg` | 先呈现结果与链接，再通过 **`ask_user_question`** 提供选项 | 禁用脚本模式下支持卡片锚点跳转全节点 `<details>` 与纯 CSS 双视图切换 |
-| **Claude Code** | 单轮完整输出文本导读、结构大纲与本地 `-r<N>.html` / `.svg` 路径 | 可用时通过 **`AskUserQuestion`** 提供键盘选择 | 非交互或受限环境自动转为 `[1]..[4]` 编号列表 |
-| **Codex** | 单轮输出文本导读、结构大纲与本地 `-r<N>.html` / `.svg` 路径；内置 `agents/openai.yaml` | 支持时使用 `request_user_input`，默认在文末给出 `[1]..[4]` 编号选项 | 通过 Codex 官方 `quick_validate.py` 校验 |
+| **Antigravity** | 通过 `--out-dir "<artifact_dir>" --report` 直接写盘（避免模型复写整份 HTML），轻量图谱可内嵌展示 | 使用原生 **`ask_question`** 单选卡片（第 2 轮起含固定收尾出口） | 自动跟随系统深浅色，单 `<slug>.html` 多轮原地更新 |
+| **DeepSeek Harness (DSH)** | 优先落盘 `./learn-maps/<slug>`，精炼结论 + 唯一 `<slug>.html` 链接，并通过 `present` 交付该 HTML | 先呈现结果与链接，再通过 **`ask_user_question`** 提供选项 | 兼容 `PTC run_code` 分步调用与无脚本锚点跳转 |
+| **Claude Code** | 单轮完整输出文本导读、结构大纲与本地 `<slug>.html` 路径 | 可用时通过 **`AskUserQuestion`** 提供键盘选择 | 非交互或受限环境自动转为 `[1]..[4]` 编号列表 |
+| **Codex** | 桌面端精炼导读 + 唯一 `<slug>.html` 链接（纯 CLI 附完整 `outline`）；内置 `agents/openai.yaml` | 桌面端优先调用 **`request_user_input_async`** / `request_user_input` 异步弹窗，无弹窗工具时列 `[1]..[4]` | 安装脚本自动软链消除 `$` 菜单双影，通过 `quick_validate.py` 校验 |
 
 ---
 
@@ -132,7 +132,7 @@ python3 -B skills/bear-learn-map/scripts/render_subgraph.py examples/cfdna_round
 python3 -B skills/bear-learn-map/scripts/render_subgraph.py examples/signal_pathway_figure.json --out-dir /tmp/bgt_fig --report
 
 # 4. 浏览器回归截图与溢出检查（CI / 布局存疑时运行，需本机 Chrome 或 Edge）
-python3 -B skills/bear-learn-map/scripts/check_layout.py /tmp/bgt_cfdna/cfdna-early-screening-r2.html --png /tmp/bgt_cfdna/shot.png
+python3 -B skills/bear-learn-map/scripts/check_layout.py /tmp/bgt_cfdna/cfdna-early-screening.html --png /tmp/bgt_cfdna/shot.png
 
 # 5. 运行零依赖独立冒烟测试（自动隔离临时目录）
 python3 -B skills/bear-learn-map/scripts/smoke_test.py

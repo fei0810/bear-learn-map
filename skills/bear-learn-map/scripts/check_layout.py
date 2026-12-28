@@ -130,6 +130,10 @@ def _screenshot_pair(src: Path, png_arg: Path, common):
         cand = src.with_name(src.name.replace("-traverse", "-overview"))
         if cand.is_file():
             overview_src = cand
+    elif not src.stem.endswith("-overview"):
+        cand = src.with_name(f"{src.stem}-overview{src.suffix}")
+        if cand.is_file():
+            overview_src = cand
 
     targets = []
     if overview_src is not None:

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Knowledge-map validator, multi-round merger, and renderer (SVG + self-contained HTML).
 
-Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.4.1.
-Outputs:
-  - <slug>-traverse.svg   (precomputed static vector map, light/dark aware)
-  - <slug>-traverse.html  (self-contained page: map + detail panel + next-step cards + all-node details)
-  - <slug>-r<round>.svg   (immutable per-round vector snapshot)
-  - <slug>-r<round>.html  (immutable per-round HTML snapshot)
-  - <slug>-overview.svg   (pure-vector full-map archive in round >= 2)
+Pure Python 3.9+ standard library implementation for `bear-learn-map` v1.5.0.
+Outputs (single-file in-place iteration by default):
+  - <slug>.html           (single living self-contained page updated in-place across rounds:
+                           current focus + full map + historical round views + inspector/drawer)
+  - <slug>.svg            (precomputed static vector map of active default view, light/dark aware)
+  - graph.json            (idempotent accumulated state in out-of-tree user-data or --out-dir)
+  - <slug>-r<round>.html/.svg (optional; emitted only when --keep-history is passed)
   - <slug>-overview.html  (optional; emitted only when --emit-overview is passed)
-  - graph.json            (idempotent accumulated state in out-of-tree user-data dir)
   - --export-md <path>    (optional structured Markdown study notes file)
   - --report              (single-call validate + merge + render + JSON report with ASCII outline)
   - --outline             (pure-ASCII indented tree safe for CJK terminals)
@@ -36,7 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = "1.2"
-RENDERER_VERSION = "1.4.1"
+RENDERER_VERSION = "1.5.0"
 ACCEPTED_SCHEMA_VERSIONS = {"1.1", "1.2", "compact-1"}
 MAX_VISIBLE_NODES = 20
 MAX_NEXT_HOPS = 4
@@ -930,13 +929,15 @@ def _is_pos_int(val: Any) -> bool:
 
 
 def is_compact_delta(data: Any) -> bool:
-    return (
-        isinstance(data, dict)
-        and "focus" in data
-        and "add_nodes" not in data
-        and "root" not in data
-        and "nodes" not in data
-    )
+    if (
+        not isinstance(data, dict)
+        or "add_nodes" in data
+        or "root" in data
+        or "nodes" in data
+        or "root_id" in data
+    ):
+        return False
+    return "focus" in data or (data.get("terminal") is True and "delta_id" not in data)
 
 
 def is_compact_graph(data: Any) -> bool:
@@ -1616,6 +1617,8 @@ def normalize_payload(
 
     if is_compact_delta(raw):
         focus_raw = raw.get("focus")
+        if not _is_nonempty_str(focus_raw) and raw.get("terminal") is True and isinstance(prev_graph, dict):
+            focus_raw = prev_graph.get("focus_id") or prev_graph.get("root_id")
         if not _is_nonempty_str(focus_raw):
             raise ValueError("compact delta requires non-empty string 'focus'.")
         focus_id = focus_raw.strip()
@@ -1805,6 +1808,13 @@ def normalize_payload(
 
     # Standard v1.1 / v1.2 payload: normalize unambiguous from/to/relation_type edge aliases & optional triad in-place on a copy.
     out_std = json.loads(json.dumps(raw, ensure_ascii=False))
+    if is_delta_payload(out_std) and out_std.get("terminal") is True:
+        if "add_nodes" not in out_std:
+            out_std["add_nodes"] = []
+        if not _is_nonempty_str(out_std.get("focus_id")) and isinstance(prev_graph, dict):
+            fb_focus = prev_graph.get("focus_id") or prev_graph.get("root_id")
+            if _is_nonempty_str(fb_focus):
+                out_std["focus_id"] = fb_focus
     std_lang = (
         out_std.get("language")
         or out_std.get("lang")
@@ -2075,9 +2085,10 @@ def lint_payload(data: Any, prev_data: Optional[Dict[str, Any]] = None) -> Tuple
 
         add_nodes = data.get("add_nodes")
         delta_node_ids: List[str] = []
-        if not isinstance(add_nodes, list) or not add_nodes:
-            if not data.get("add_lanes"):
-                errors.append("add_nodes must be a non-empty list.")
+        if not isinstance(add_nodes, list):
+            errors.append("add_nodes must be a non-empty list.")
+        elif not add_nodes and not data.get("add_lanes") and data.get("terminal") is not True:
+            errors.append("add_nodes must be a non-empty list (unless terminal is true for wrap-up).")
         if isinstance(add_nodes, list):
             if len(add_nodes) > 6:
                 errors.append(f"add_nodes has {len(add_nodes)} nodes; max 6 per round.")
@@ -2288,7 +2299,14 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
     if focus_id not in node_map:
         raise ValueError(_unknown_id_msg("focus_id", focus_id, list(node_map.keys())))
 
-    new_round = cur_round + 1
+    is_empty_terminal = bool(
+        delta.get("terminal") is True
+        and not delta.get("add_nodes")
+        and not delta.get("add_edges")
+        and not delta.get("add_closure_edges")
+        and not delta.get("add_lanes")
+    )
+    new_round = cur_round if is_empty_terminal else (cur_round + 1)
     bfs_add: List[str] = []
     lane_groups: Dict[str, List[str]] = {}
 
@@ -2379,33 +2397,39 @@ def merge_delta(prev: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
             merged.setdefault("closure_edges", []).append(ce)
             existing_closures_by_pair[c_pair] = ce
 
-    focus_views = merged.setdefault("focus_views", {})
-    fv = focus_views.setdefault(focus_id, {"bfs_ids": [], "lanes": []})
-    for bid in bfs_add:
-        if bid not in fv["bfs_ids"]:
-            fv["bfs_ids"].append(bid)
-    if delta.get("add_lanes"):
-        for idx, aln in enumerate(delta["add_lanes"], 1):
-            l_entry: Dict[str, Any] = {
-                "id": f"r{new_round}_lane_{idx}",
-                "title": aln.get("title", ""),
-                "anchor_id": aln.get("anchor_id", focus_id),
-                "node_ids": list(aln.get("node_ids", [])),
-            }
-            if aln.get("flat"):
-                l_entry["flat"] = True
-            fv["lanes"].append(l_entry)
-    else:
-        for idx, (ltitle, nids) in enumerate(lane_groups.items(), 1):
-            fv["lanes"].append(
-                {
+    if not is_empty_terminal:
+        focus_views = merged.setdefault("focus_views", {})
+        fv = focus_views.setdefault(focus_id, {"bfs_ids": [], "lanes": []})
+        for bid in bfs_add:
+            if bid not in fv["bfs_ids"]:
+                fv["bfs_ids"].append(bid)
+        if delta.get("add_lanes"):
+            for idx, aln in enumerate(delta["add_lanes"], 1):
+                l_entry: Dict[str, Any] = {
                     "id": f"r{new_round}_lane_{idx}",
-                    "title": ltitle,
-                    "anchor_id": focus_id,
-                    "node_ids": nids,
+                    "title": aln.get("title", ""),
+                    "anchor_id": aln.get("anchor_id", focus_id),
+                    "node_ids": list(aln.get("node_ids", [])),
                 }
-            )
+                if aln.get("flat"):
+                    l_entry["flat"] = True
+                fv["lanes"].append(l_entry)
+        else:
+            for idx, (ltitle, nids) in enumerate(lane_groups.items(), 1):
+                fv["lanes"].append(
+                    {
+                        "id": f"r{new_round}_lane_{idx}",
+                        "title": ltitle,
+                        "anchor_id": focus_id,
+                        "node_ids": nids,
+                    }
+                )
 
+    round_focuses = dict(merged.get("round_focuses") or {})
+    round_focuses.setdefault("1", merged["root_id"])
+    if not is_empty_terminal:
+        round_focuses[str(new_round)] = focus_id
+    merged["round_focuses"] = round_focuses
     merged["schema_version"] = SCHEMA_VERSION
     merged["round"] = new_round
     merged["focus_id"] = focus_id
@@ -2987,11 +3011,13 @@ def render_svg_and_layout(
     compact: bool = False,
     focus_override: Optional[str] = None,
     overview: bool = False,
+    badge_round: Optional[int] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """Compute a collision-free layout and emit a self-contained, theme-aware SVG."""
     lang = data.get("language", "zh")
     T = I18N.get(lang, I18N["zh"])
     cur_round = int(data.get("round", 1))
+    eff_badge_round = cur_round if badge_round is None else int(badge_round)
     node_map = {n["id"]: n for n in data["nodes"]}
     edges = data.get("edges", [])
     esc = html_lib.escape
@@ -3035,7 +3061,7 @@ def render_svg_and_layout(
     def chips_for(nid: str, kind: str, lane_idx: Optional[int]) -> List[Tuple[str, str]]:
         node = node_map[nid]
         out: List[Tuple[str, str]] = []
-        if cur_round > 1 and int(node.get("added_in_round", 1)) == cur_round:
+        if eff_badge_round > 1 and int(node.get("added_in_round", 1)) == eff_badge_round:
             out.append((T["new"], "new"))
         src_ref = str(node.get("source_ref") or "").strip()
         if src_ref:
@@ -3844,13 +3870,18 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .fig-spot{{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;line-height:1;text-decoration:none;cursor:pointer;z-index:2;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}}
 .fig-spot:hover,.fig-spot:focus-visible{{transform:translate(-50%,-50%) scale(1.14);background:var(--accent);outline:none;z-index:4}}
 .fig-spot.on{{transform:translate(-50%,-50%) scale(1.2);background:var(--clo);box-shadow:0 0 0 4px rgba(109,40,217,.32),0 2px 8px rgba(0,0,0,.4);z-index:5}}
-.fig-box{{position:absolute;border:2px solid var(--accent);border-radius:6px;background:rgba(59,91,219,.09);box-shadow:0 0 0 1.5px rgba(255,255,255,.86);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}}
-.fig-box > span{{position:absolute;top:-20px;left:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}}
-.fig-box.pin-low > span{{top:auto;bottom:-20px}}
+.fig-box{{position:absolute;border:1.8px solid rgba(59,91,219,.78);border-radius:6px;background:rgba(59,91,219,.05);box-shadow:0 0 0 1px rgba(255,255,255,.8);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}}
+.fig-box > span{{position:absolute;top:3px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:6px;background:rgba(30,45,79,.88);color:#FFFFFF;border:1.5px solid rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.28);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}}
+.fig-box.pin-tl > span{{right:auto;left:3px}}
+.fig-box.pin-br > span{{top:auto;bottom:3px}}
+.fig-box.pin-bl > span{{top:auto;bottom:3px;right:auto;left:3px}}
+.fig-box.pin-thin > span{{top:-19px;left:-1px;right:auto;border-radius:999px}}
+.fig-box.pin-thin-r > span{{top:-19px;right:-1px;left:auto;border-radius:999px}}
+.fig-box.pin-low > span{{top:auto;bottom:-19px;left:-1px;right:auto;border-radius:999px}}
 .fig-box:hover,.fig-box:focus-visible{{border-color:var(--clo);background:rgba(109,40,217,.12);outline:none;z-index:3}}
 .fig-box.on{{border-color:var(--clo);border-width:2.5px;background:rgba(109,40,217,.16);box-shadow:0 0 0 3px rgba(109,40,217,.26),0 0 0 1.5px rgba(255,255,255,.9);z-index:4}}
 .fig-box.on > span{{background:var(--clo)}}
-.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){{opacity:.46}}
+.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){{opacity:.24}}
 .src-fig figcaption{{font-size:12.5px;color:var(--muted)}}
 .src-fig-title{{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);margin-bottom:8px}}
 .fig-pins{{display:flex;flex-wrap:wrap;gap:6px}}
@@ -3879,10 +3910,29 @@ h1{{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacin
 .nd-body p{{margin:4px 0}}
 .nd-meta{{color:var(--muted);font-size:11.5px}}
 .nd-q{{margin-top:6px;padding:5px 8px;border:1px dashed var(--line);border-radius:8px;font-size:11.5px;color:var(--muted);user-select:all}}
+.workspace{{display:block}}
 .lower{{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin:16px auto 0;align-items:start}}
 @media (max-width:820px){{.lower{{grid-template-columns:1fr}}}}
 .panel{{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}}
 .panel h3{{margin:0 0 10px;font-size:13px;letter-spacing:.06em;color:var(--muted);font-weight:700}}
+.panel-hdr{{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}}
+.panel-hdr h3{{margin:0}}
+.drawer-close{{display:none;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;line-height:1.4}}
+.drawer-close:hover,.drawer-close:focus-visible{{border-color:var(--accent);color:var(--accent);outline:none}}
+@keyframes bgt-pulse{{0%{{box-shadow:0 0 0 0 rgba(59,91,219,.42)}}100%{{box-shadow:0 0 0 6px rgba(59,91,219,0)}}}}
+.detail-panel.is-flash{{animation:bgt-pulse .4s ease-out}}
+@media (min-width:1180px){{
+  body:not(.compact) .page{{max-width:calc(var(--cw,1184px) + 400px)!important}}
+  body:not(.compact) .top{{max-width:none!important}}
+  body:not(.compact) .workspace{{display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:18px;align-items:start}}
+  body:not(.compact) .stage{{width:100%;min-width:0;margin:0}}
+  body:not(.compact) .lower{{display:flex;flex-direction:column;gap:14px;margin:0;max-width:none!important;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain}}
+}}
+@media (max-width:1179px){{
+  body:not(.compact).drawer-open .page{{padding-bottom:44vh}}
+  body:not(.compact).drawer-open .detail-panel{{position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:780px;margin:0 auto;max-height:44vh;overflow-y:auto;border-color:var(--accent);box-shadow:0 14px 38px rgba(15,23,42,.26),0 0 0 1px var(--accent)}}
+  body:not(.compact).drawer-open .drawer-close{{display:inline-flex;align-items:center}}
+}}
 .d-kicker{{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:.04em}}
 .d-title{{margin:2px 0 0;font-size:19px;line-height:1.3;font-weight:700}}
 .d-en{{color:var(--muted);font-size:13px;margin-top:1px}}
@@ -3921,6 +3971,7 @@ def render_html(
     compact: bool = False,
     default_key: Optional[str] = None,
     figure_src: Optional[str] = None,
+    round_view_map: Optional[Dict[str, str]] = None,
 ) -> str:
     """Self-contained page: static SVG + full-node DATA + server-rendered detail/next-step/all-node panels."""
     lang = data.get("language", "zh")
@@ -3973,9 +4024,14 @@ def render_html(
     rnd = int(data.get("round", 1))
     md_notes_txt = render_markdown_notes(data)
     L = {
-        "kicker": (f"知识地图 · 第 {rnd} 轮" if lang != "en" else f"Knowledge map · Round {rnd}"),
+        "kicker": (
+            (f"知识地图 · 第 {rnd} 轮 · 已完结" if is_terminal else f"知识地图 · 第 {rnd} 轮")
+            if lang != "en"
+            else (f"Knowledge map · Round {rnd} · Completed" if is_terminal else f"Knowledge map · Round {rnd}")
+        ),
         "copy": "复制追问" if lang != "en" else "Copy question",
         "done": "已复制" if lang != "en" else "Copied",
+        "close": "收起 ✕" if lang != "en" else "Close ✕",
         "copy_md": "复制笔记" if lang != "en" else "Copy Markdown",
         "done_md": "已复制笔记" if lang != "en" else "Copied notes",
         "dl_svg": "下载 SVG" if lang != "en" else "Download SVG",
@@ -4104,7 +4160,9 @@ def render_html(
         overlays_html = ""
         if fig_nodes:
             pins = []
-            spots = []
+            spot_map: Dict[int, str] = {}
+            placed_anchors: List[Tuple[float, float]] = []
+            rect_items: List[Tuple[float, int, Dict[str, Any], float, float, float, float]] = []
             has_any_coord = any(isinstance(fn.get("pin"), list) and len(fn["pin"]) in (2, 4) for fn in fig_nodes)
             for f_idx, fn in enumerate(fig_nodes, 1):
                 fn_id = esc(fn["id"])
@@ -4117,24 +4175,67 @@ def render_html(
                 )
                 fpin = fn.get("pin")
                 if isinstance(fpin, list) and len(fpin) == 2:
-                    px, py = fpin[0], fpin[1]
+                    px, py = float(fpin[0]), float(fpin[1])
+                    placed_anchors.append((px, py))
                     tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
-                    spots.append(
+                    spot_map[f_idx] = (
                         f'<a class="fig-spot" href="#nd-{fn_id}" data-node="{fn_id}" '
                         f'style="left:{px:.2f}%;top:{py:.2f}%" title="{tip_s}" aria-label="{tip_s}">'
                         f"<span>{f_idx}</span></a>"
                     )
                 elif isinstance(fpin, list) and len(fpin) == 4:
-                    x1, y1, x2, y2 = fpin
+                    x1, y1, x2, y2 = float(fpin[0]), float(fpin[1]), float(fpin[2]), float(fpin[3])
                     bw, bh = max(1.5, x2 - x1), max(1.5, y2 - y1)
-                    bcls = "fig-box pin-low" if y1 < 5.5 else "fig-box"
-                    tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
-                    spots.append(
-                        f'<a class="{bcls}" href="#nd-{fn_id}" data-node="{fn_id}" '
-                        f'style="left:{x1:.2f}%;top:{y1:.2f}%;width:{bw:.2f}%;height:{bh:.2f}%" '
-                        f'title="{tip_s}" aria-label="{tip_s}"><span>{f_idx}</span></a>'
+                    rect_items.append((bw * bh, f_idx, fn, x1, y1, bw, bh))
+
+            def _min_anchor_dist(ax: float, ay: float) -> float:
+                if not placed_anchors:
+                    return 999.0
+                return min(((ax - px) ** 2 + (ay - py) ** 2) ** 0.5 for px, py in placed_anchors)
+
+            # 1) Assign corners smallest-box-first so inner cards keep clean top-right badges and outer wrappers yield.
+            box_classes: Dict[int, str] = {}
+            for _area, f_idx, fn, x1, y1, bw, bh in sorted(rect_items, key=lambda r: (r[0], r[1])):
+                x2, y2 = x1 + bw, y1 + bh
+                if y1 < 5.5:
+                    bcls = "fig-box pin-low"
+                    chosen_anchor = (x1, min(100.0, y2 + 3.5))
+                elif bh < 7.5 or (bw >= 72.0 and bh >= 28.0 and len(rect_items) >= 3):
+                    cands_thin = [
+                        ("fig-box pin-thin", (x1, max(0.0, y1 - 3.5))),
+                        ("fig-box pin-thin-r", (x2, max(0.0, y1 - 3.5))),
+                    ]
+                    bcls, chosen_anchor = cands_thin[0]
+                    if _min_anchor_dist(*chosen_anchor) < 5.2 and _min_anchor_dist(*cands_thin[1][1]) >= 5.2:
+                        bcls, chosen_anchor = cands_thin[1]
+                else:
+                    cands = [
+                        ("fig-box", (max(0.0, x2 - 1.5), min(100.0, y1 + 1.5))),
+                        ("fig-box pin-tl", (min(100.0, x1 + 1.5), min(100.0, y1 + 1.5))),
+                        ("fig-box pin-br", (max(0.0, x2 - 1.5), max(0.0, y2 - 1.5))),
+                        ("fig-box pin-bl", (min(100.0, x1 + 1.5), max(0.0, y2 - 1.5))),
+                    ]
+                    bcls, chosen_anchor = next(
+                        ((cls_c, anc_c) for cls_c, anc_c in cands if _min_anchor_dist(*anc_c) >= 5.2),
+                        max(cands, key=lambda c: _min_anchor_dist(*c[1])),
                     )
-            overlays_html = "".join(spots)
+                placed_anchors.append(chosen_anchor)
+                box_classes[f_idx] = bcls
+
+            # 2) Paint largest boxes first and smallest boxes + point spots last so inner boxes are never pointer-blocked by outer wrappers!
+            ordered_overlays: List[str] = []
+            for _area, f_idx, fn, x1, y1, bw, bh in sorted(rect_items, key=lambda r: (-r[0], r[1])):
+                fn_id = esc(fn["id"])
+                bcls = box_classes[f_idx]
+                tip_s = esc(f"{f_idx}. {fn['label']}" + (f" ({fn['source_ref']})" if fn.get("source_ref") else ""))
+                ordered_overlays.append(
+                    f'<a class="{bcls}" href="#nd-{fn_id}" data-node="{fn_id}" '
+                    f'style="left:{x1:.2f}%;top:{y1:.2f}%;width:{bw:.2f}%;height:{bh:.2f}%" '
+                    f'title="{tip_s}" aria-label="{tip_s}"><span>{f_idx}</span></a>'
+                )
+            for k in sorted(spot_map):
+                ordered_overlays.append(spot_map[k])
+            overlays_html = "".join(ordered_overlays)
             pins_html = f'<figcaption><div class="src-fig-title">{esc(L["fig_hdr"])}</div><div class="fig-pins">{"".join(pins)}</div></figcaption>'
         fig_cls = "src-fig" if pins_html else "src-fig no-pins"
         fig_block = (
@@ -4175,14 +4276,16 @@ def render_html(
 
     stage_html = rnd_bar_html + fig_block
     inline_style_tag = f"<style>{SVG_STYLE}</style>\n"
+    seg_views = [v for v in views if v.get("in_seg", True)]
     if len(views) > 1:
         radios = "".join(
             f'<input class="vr" type="radio" name="bgt-view" id="vr-{v["key"]}"{" checked" if v is dview else ""}>'
             for v in views
         )
+    if len(seg_views) > 1:
         link_html = (
             '<div class="seg" role="tablist">'
-            + "".join(f'<label for="vr-{v["key"]}" role="tab">{esc(v["label"])}</label>' for v in views)
+            + "".join(f'<label for="vr-{v["key"]}" role="tab">{esc(v["label"])}</label>' for v in seg_views)
             + "</div>"
         )
     for v in views:
@@ -4193,8 +4296,12 @@ def render_html(
 
     seg_css = (
         "".join(
-            f'#vr-{v["key"]}:checked ~ .stage .view:not(.view-{v["key"]}){{display:none}}'
-            f'#vr-{v["key"]}:checked ~ .top .seg label[for="vr-{v["key"]}"]{{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}}'
+            f'#vr-{v["key"]}:checked ~ .workspace .view:not(.view-{v["key"]}){{display:none}}'
+            + (
+                f'#vr-{v["key"]}:checked ~ .top .seg label[for="vr-{v["key"]}"]{{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}}'
+                if v.get("in_seg", True)
+                else ""
+            )
             for v in views
         )
         if len(views) > 1
@@ -4203,9 +4310,10 @@ def render_html(
 
     safe_json = _safe_script_json(payload)
     safe_md = _safe_script_json(md_notes_txt)
-    svg_dl_base = safe_slug(data.get("slug") or data.get("root_id") or "knowledge-map") + f"-r{rnd}"
+    safe_rviews = _safe_script_json(round_view_map or {})
+    svg_dl_base = safe_slug(data.get("slug") or data.get("root_id") or "knowledge-map")
     q_line = data.get("question", "")
-    q_html = f'<p class="q">{esc(q_line)}</p>' if q_line and rnd == 1 else ""
+    q_html = f'<p class="q">{esc(q_line)}</p>' if q_line else ""
     body_cls = "compact" if compact else ""
     top_cls = "top" if link_html else "top no-seg"
     lower_cls = "lower" if hop_html else "lower lower-single"
@@ -4228,23 +4336,26 @@ def render_html(
 </style>
 </head>
 <body class="{body_cls}">
-<div class="page" style="max-width:{cw + 40}px">
+<div class="page" style="--cw:{cw}px;max-width:{cw + 40}px">
   {radios}
   <header class="{top_cls}" style="max-width:{cw}px">
     <div class="top-title"><div class="kicker">{esc(L["kicker"])}</div><h1>{esc(title_txt)}</h1>{q_html}</div>
     {ctrl_html}
   </header>
-  <main class="stage" style="max-width:{cw}px">
-{stage_html}  </main>
-  <section class="{lower_cls}" style="max-width:{cw}px">
-    <article class="panel" aria-live="polite"><h3>{esc(L["detail"])}</h3><div id="detail">{detail_html(anchor)}</div><div class="hint">{esc(L["hint"])}</div></article>
-    {hop_html}
-  </section>
+  <div class="workspace">
+    <main class="stage" style="max-width:{cw}px">
+{stage_html}    </main>
+    <section class="{lower_cls}" id="inspector" style="max-width:{cw}px">
+      <article class="panel detail-panel" id="detail-card" aria-live="polite"><div class="panel-hdr"><h3>{esc(L["detail"])}</h3><button class="drawer-close" id="d-close" type="button">{esc(L["close"])}</button></div><div id="detail">{detail_html(anchor)}</div><div class="hint">{esc(L["hint"])}</div></article>
+      {hop_html}
+    </section>
+  </div>
 </div>
 <script>
 (function () {{
   var DATA = {safe_json};
   var MD_NOTES = {safe_md};
+  var ROUND_VIEWS = {safe_rviews};
   var SVG_BASE = {_safe_script_json(svg_dl_base)};
   var nodeLinks = [].slice.call(document.querySelectorAll('.bgt .node-a'));
   var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
@@ -4282,9 +4393,33 @@ def render_html(
     document.body.removeChild(ta);
   }}
   if (location.hash === '#overview' && $('vr-overview')) {{ $('vr-overview').checked = true; }}
+  var mainViewId = ($('vr-overview') && $('vr-overview').checked) ? 'vr-overview' : 'vr-focus';
+  ['vr-focus', 'vr-overview'].forEach(function (vid) {{
+    var el = $(vid);
+    if (!el) return;
+    el.addEventListener('change', function () {{
+      if (!el.checked) return;
+      mainViewId = vid;
+      rndPills.forEach(function (b) {{ b.classList.toggle('on', b.getAttribute('data-rnd') === 'all'); }});
+      nodes.forEach(function (n) {{ n.classList.remove('is-round-dim', 'is-round-hit'); }});
+      lines.forEach(function (l) {{ l.classList.remove('is-round-dim'); }});
+      clos.forEach(function (c) {{ c.classList.remove('is-round-dim'); }});
+      roundCards.forEach(function (c) {{ c.classList.remove('is-round-dim'); }});
+    }});
+  }});
+  function countRoundNodesInView(viewKey, targetR) {{
+    var box = document.querySelector('.view-' + viewKey);
+    if (!box) return 0;
+    var cnt = 0;
+    [].slice.call(box.querySelectorAll('.node')).forEach(function (n) {{
+      if (parseInt(n.getAttribute('data-round') || '1', 10) === targetR) cnt++;
+    }});
+    return cnt;
+  }}
   function setRoundFilter(rVal) {{
     rndPills.forEach(function (b) {{ b.classList.toggle('on', b.getAttribute('data-rnd') === rVal); }});
     if (rVal === 'all') {{
+      if ($(mainViewId)) $(mainViewId).checked = true;
       nodes.forEach(function (n) {{ n.classList.remove('is-round-dim', 'is-round-hit'); }});
       lines.forEach(function (l) {{ l.classList.remove('is-round-dim'); }});
       clos.forEach(function (c) {{ c.classList.remove('is-round-dim'); }});
@@ -4292,14 +4427,36 @@ def render_html(
       return;
     }}
     var targetR = parseInt(rVal, 10) || 1;
+    var mappedVid = ROUND_VIEWS[String(targetR)];
+    if (mappedVid && $(mappedVid)) {{
+      var mappedKey = mappedVid.replace(/^vr-/, '');
+      var ovCnt = countRoundNodesInView('overview', targetR);
+      var mapCnt = countRoundNodesInView(mappedKey, targetR);
+      if (mainViewId !== 'vr-overview' || ovCnt < mapCnt || ovCnt === 0) {{
+        $(mappedVid).checked = true;
+      }} else if ($('vr-overview')) {{
+        $('vr-overview').checked = true;
+      }}
+    }}
+    var activeBox = null;
+    [].slice.call(document.querySelectorAll('.view')).forEach(function (v) {{
+      if (getComputedStyle(v).display !== 'none') activeBox = v;
+    }});
     var firstHit = null;
+    var isOverviewActive = !!(activeBox && activeBox.classList.contains('view-overview'));
     nodes.forEach(function (n) {{
       var nr = parseInt(n.getAttribute('data-round') || '1', 10);
       var hit = (nr === targetR);
-      if (hit && !firstHit) firstHit = n.getAttribute('data-id');
+      var keepHero = (!isOverviewActive && activeBox && activeBox.contains(n) && !!n.querySelector('rect.hero'));
+      if (hit && !firstHit && (!activeBox || activeBox.contains(n))) firstHit = n.getAttribute('data-id');
       n.classList.toggle('is-round-hit', hit);
-      n.classList.toggle('is-round-dim', !hit);
+      n.classList.toggle('is-round-dim', !hit && !keepHero);
     }});
+    if (!firstHit) {{
+      nodes.forEach(function (n) {{
+        if (!firstHit && parseInt(n.getAttribute('data-round') || '1', 10) === targetR) firstHit = n.getAttribute('data-id');
+      }});
+    }}
     function edgeMatchesRound(f, t) {{
       var rf = (DATA[f] && DATA[f].round) || 1, rt = (DATA[t] && DATA[t].round) || 1;
       if (targetR === 1) return rf === 1 && rt === 1;
@@ -4329,14 +4486,26 @@ def render_html(
     setText('d-warn', p.unverified.length ? ('[' + {_safe_script_json(L["warn"])} + '] ' + p.unverified.join('; ')) : '');
     $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
   }}
+  function closeDrawer() {{
+    document.body.classList.remove('drawer-open');
+  }}
+  function flashDetailCard() {{
+    var dc = $('detail-card');
+    if (!dc) return;
+    dc.scrollTop = 0;
+    dc.classList.remove('is-flash');
+    void dc.offsetWidth;
+    dc.classList.add('is-flash');
+  }}
   function clearSel() {{
     nodes.forEach(function (n) {{ n.classList.remove('is-sel', 'is-dim'); }});
     lines.forEach(function (l) {{ l.classList.remove('is-dim'); }});
     clos.forEach(function (c) {{ c.classList.remove('is-active'); }});
     hopBtns.forEach(function (b) {{ b.classList.remove('on'); }});
     if (figStage) figStage.classList.remove('has-sel');
+    closeDrawer();
   }}
-  function select(id) {{
+  function select(id, fromUser) {{
     var p = DATA[id]; if (!p) return;
     var rel = {{}}; rel[id] = 1;
     lines.forEach(function (l) {{
@@ -4362,18 +4531,32 @@ def render_html(
     }});
     if (figStage) figStage.classList.toggle('has-sel', anySpotHit && figSpots.length > 1);
     showDetailOnly(id);
+    if (fromUser) {{
+      if (window.innerWidth < 1180 && !document.body.classList.contains('compact')) {{
+        document.body.classList.add('drawer-open');
+      }}
+      flashDetailCard();
+    }}
   }}
   nodeLinks.forEach(function (a) {{
     a.addEventListener('click', function (e) {{ e.preventDefault(); }});
   }});
   nodes.forEach(function (n) {{
-    n.addEventListener('click', function (e) {{ e.preventDefault(); e.stopPropagation(); select(n.getAttribute('data-id')); }});
+    n.addEventListener('click', function (e) {{ e.preventDefault(); e.stopPropagation(); select(n.getAttribute('data-id'), true); }});
     n.addEventListener('keydown', function (e) {{
-      if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); select(n.getAttribute('data-id')); }}
+      if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); select(n.getAttribute('data-id'), true); }}
     }});
   }});
   hopBtns.forEach(function (b) {{
-    b.addEventListener('click', function (e) {{ e.preventDefault(); select(b.getAttribute('data-node')); }});
+    b.addEventListener('click', function (e) {{ e.preventDefault(); e.stopPropagation(); select(b.getAttribute('data-node'), true); }});
+  }});
+  if ($('d-close')) {{
+    $('d-close').addEventListener('click', function (e) {{ e.preventDefault(); e.stopPropagation(); closeDrawer(); }});
+  }}
+  [].slice.call(document.querySelectorAll('svg.bgt')).forEach(function (svgEl) {{
+    svgEl.addEventListener('click', function (e) {{
+      if (!e.target.closest || !e.target.closest('.node')) closeDrawer();
+    }});
   }});
   rndPills.forEach(function (b) {{
     b.addEventListener('click', function () {{ setRoundFilter(b.getAttribute('data-rnd') || 'all'); }});
@@ -4395,10 +4578,13 @@ def render_html(
   if ($('btn-dl-svg')) {{
     $('btn-dl-svg').addEventListener('click', function () {{
       var activeSvg = null;
+      var activeKey = 'focus';
       var views = [].slice.call(document.querySelectorAll('.view'));
       for (var i = 0; i < views.length; i++) {{
         if (getComputedStyle(views[i]).display !== 'none') {{
           activeSvg = views[i].querySelector('svg.bgt');
+          var km = (views[i].className || '').match(/view-([a-zA-Z0-9_-]+)/);
+          if (km) activeKey = km[1];
           if (activeSvg) break;
         }}
       }}
@@ -4414,8 +4600,8 @@ def render_html(
         st.textContent = styleSrc.textContent;
         clone.insertBefore(st, clone.firstChild);
       }}
-      var isOverview = ($('vr-overview') && $('vr-overview').checked);
-      var fname = SVG_BASE + (isOverview ? '-overview.svg' : '.svg');
+      var dlSuffix = activeKey === 'overview' ? '-overview.svg' : (activeKey === 'focus' ? '.svg' : '-' + activeKey + '.svg');
+      var fname = SVG_BASE + dlSuffix;
       var xml = '<?xml version="1.0" encoding="UTF-8"?>\\n' + new XMLSerializer().serializeToString(clone);
       var blob = new Blob([xml], {{type: 'image/svg+xml;charset=utf-8'}});
       var url = URL.createObjectURL(blob);
@@ -4715,6 +4901,40 @@ def _prefix_ids(svg: str, p: str) -> str:
     return re.sub(r'url\(#(sh|mk[^"]*)\)', lambda m: f'url(#{p}{m.group(1)})', svg)
 
 
+def _infer_round_focuses(graph: Dict[str, Any]) -> Dict[int, str]:
+    """Resolve focus anchor node_id for each round 1..cur_round (from round_focuses or lane/node metadata)."""
+    root_id = graph["root_id"]
+    cur_round = int(graph.get("round", 1))
+    node_map = {n["id"]: n for n in graph.get("nodes", [])}
+    out: Dict[int, str] = {1: root_id}
+    raw_rf = graph.get("round_focuses")
+    if isinstance(raw_rf, dict):
+        for k, v in raw_rf.items():
+            try:
+                rk = int(k)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(v, str) and v in node_map:
+                out[rk] = v
+    fvs = graph.get("focus_views") or {}
+    if isinstance(fvs, dict):
+        for fv_anchor, fv in fvs.items():
+            if fv_anchor not in node_map or not isinstance(fv, dict):
+                continue
+            for ln in fv.get("lanes", []):
+                m = re.match(r"^r(\d+)_lane_", str(ln.get("id") or ""))
+                if m:
+                    out.setdefault(int(m.group(1)), fv_anchor)
+    for n in graph.get("nodes", []):
+        nr = int(n.get("added_in_round", 1))
+        pid = n.get("parent_id")
+        if nr > 1 and nr not in out and isinstance(pid, str) and pid in node_map:
+            out[nr] = pid
+    if cur_round > 1 and graph.get("focus_id") in node_map:
+        out.setdefault(cur_round, graph["focus_id"])
+    return out
+
+
 def _render_artifacts_in_memory(
     out_dir: Path,
     slug: str,
@@ -4738,9 +4958,11 @@ def _render_artifacts_in_memory(
     lang = graph.get("language", "zh")
     cur_round = int(graph.get("round", 1))
     multi = cur_round > 1
-    main_name, over_name = f"{slug}-traverse{suffix}", f"{slug}-overview{suffix}"
+    canon_name = f"{slug}{suffix}"
+    over_name = f"{slug}-overview{suffix}"
     round_name = f"{slug}-r{cur_round}{suffix}"
     emit_overview = bool(getattr(args, "emit_overview", False))
+    keep_history = bool(getattr(args, "keep_history", False))
 
     focus_svg, focus_meta = render_svg_and_layout(
         graph, compact=args.compact, focus_override=args.focus, overview=args.overview and not multi
@@ -4751,53 +4973,94 @@ def _render_artifacts_in_memory(
     if not multi:
         html_doc = render_html(
             graph,
-            [{"key": "focus", "label": "", "svg": focus_svg, "meta": focus_meta}],
+            [{"key": "focus", "label": "", "svg": focus_svg, "meta": focus_meta, "in_seg": True}],
             compact=args.compact,
             figure_src=figure_src,
         )
-        svg_p = out_dir / f"{main_name}.svg"
-        html_p = out_dir / f"{main_name}.html"
-        r_svg_p = out_dir / f"{round_name}.svg"
-        r_html_p = out_dir / f"{round_name}.html"
+        svg_p = out_dir / f"{canon_name}.svg"
+        html_p = out_dir / f"{canon_name}.html"
         files = [
             (svg_p, focus_svg),
             (html_p, html_doc),
-            (r_svg_p, focus_svg),
-            (r_html_p, html_doc),
         ]
+        r_svg_p, r_html_p = svg_p, html_p
+        if keep_history:
+            r_svg_p = out_dir / f"{round_name}.svg"
+            r_html_p = out_dir / f"{round_name}.html"
+            files.extend([(r_svg_p, focus_svg), (r_html_p, html_doc)])
         return files, svg_p, html_p, r_svg_p, r_html_p, focus_meta, None, None, geo_errors, geo_warnings
 
     over_svg, over_meta = render_svg_and_layout(graph, compact=args.compact, focus_override=args.focus, overview=True)
     geo_errors.extend(f"[overview] {e}" for e in over_meta.get("geo_errors", []))
     geo_warnings.extend(f"[overview] {w}" for w in over_meta.get("geo_warnings", []))
 
-    views = [
-        {"key": "focus", "label": "聚焦视图" if lang != "en" else "Focus view", "svg": _prefix_ids(focus_svg, "f-"), "meta": focus_meta},
-        {"key": "overview", "label": "完整图谱" if lang != "en" else "Full map", "svg": _prefix_ids(over_svg, "o-"), "meta": over_meta},
+    views: List[Dict[str, Any]] = [
+        {"key": "focus", "label": "聚焦视图" if lang != "en" else "Focus view", "svg": _prefix_ids(focus_svg, "f-"), "meta": focus_meta, "in_seg": True},
+        {"key": "overview", "label": "完整图谱" if lang != "en" else "Full map", "svg": _prefix_ids(over_svg, "o-"), "meta": over_meta, "in_seg": True},
     ]
-    first = "overview" if args.overview else "focus"
-    main_html_doc = render_html(graph, views, compact=args.compact, default_key=first, figure_src=figure_src)
-    shown_svg_doc = over_svg if args.overview else focus_svg
-    shown_svg = out_dir / f"{(over_name if args.overview else main_name)}.svg"
-    main_html_p = out_dir / f"{main_name}.html"
-    r_svg_p = out_dir / f"{round_name}.svg"
-    r_html_p = out_dir / f"{round_name}.html"
+    round_focuses = _infer_round_focuses(graph)
+    cur_anchor = focus_meta["anchor_id"]
+    root_id = graph["root_id"]
+    round_view_map: Dict[str, str] = {"1": "vr-overview", str(cur_round): "vr-focus"}
+    anchor_to_vkey: Dict[str, str] = {cur_anchor: "focus"}
+    if not args.focus:
+        for r_idx in range(2, cur_round):
+            rf_anchor = round_focuses.get(r_idx)
+            if not rf_anchor:
+                continue
+            if rf_anchor in anchor_to_vkey:
+                round_view_map[str(r_idx)] = f"vr-{anchor_to_vkey[rf_anchor]}"
+                continue
+            if rf_anchor == root_id:
+                round_view_map[str(r_idx)] = "vr-overview"
+                continue
+            vkey = f"r{r_idx}"
+            h_svg, h_meta = render_svg_and_layout(
+                graph, compact=args.compact, focus_override=rf_anchor, overview=False, badge_round=r_idx
+            )
+            geo_errors.extend(f"[{vkey}] {e}" for e in h_meta.get("geo_errors", []))
+            geo_warnings.extend(f"[{vkey}] {w}" for w in h_meta.get("geo_warnings", []))
+            views.append(
+                {
+                    "key": vkey,
+                    "label": f"R{r_idx}",
+                    "svg": _prefix_ids(h_svg, f"{vkey}-"),
+                    "meta": h_meta,
+                    "in_seg": False,
+                }
+            )
+            anchor_to_vkey[rf_anchor] = vkey
+            round_view_map[str(r_idx)] = f"vr-{vkey}"
+
+    prefer_overview = bool(args.overview or graph.get("terminal") is True)
+    first = "overview" if prefer_overview else "focus"
+    main_html_doc = render_html(
+        graph, views, compact=args.compact, default_key=first, figure_src=figure_src, round_view_map=round_view_map
+    )
+    shown_svg_doc = over_svg if prefer_overview else focus_svg
+    svg_p = out_dir / f"{canon_name}.svg"
+    main_html_p = out_dir / f"{canon_name}.html"
 
     files = [
-        (out_dir / f"{main_name}.svg", focus_svg),
-        (out_dir / f"{over_name}.svg", over_svg),
+        (svg_p, shown_svg_doc),
         (main_html_p, main_html_doc),
-        (r_svg_p, shown_svg_doc),
-        (r_html_p, main_html_doc),
     ]
+    r_svg_p, r_html_p = svg_p, main_html_p
+    if keep_history:
+        r_svg_p = out_dir / f"{round_name}.svg"
+        r_html_p = out_dir / f"{round_name}.html"
+        files.extend([(r_svg_p, shown_svg_doc), (r_html_p, main_html_doc)])
+
     over_html_p: Optional[Path] = None
     if emit_overview:
         over_html_p = out_dir / f"{over_name}.html"
-        over_html_doc = render_html(graph, views, compact=args.compact, default_key="overview", figure_src=figure_src)
+        over_html_doc = render_html(
+            graph, views, compact=args.compact, default_key="overview", figure_src=figure_src, round_view_map=round_view_map
+        )
         files.append((over_html_p, over_html_doc))
 
-    shown_meta = over_meta if args.overview else focus_meta
-    return files, shown_svg, main_html_p, r_svg_p, r_html_p, shown_meta, over_html_p, over_meta, geo_errors, geo_warnings
+    shown_meta = over_meta if prefer_overview else focus_meta
+    return files, svg_p, main_html_p, r_svg_p, r_html_p, shown_meta, over_html_p, over_meta, geo_errors, geo_warnings
 
 
 def _parse_merge_handle(merge_arg: str) -> Tuple[str, Optional[str], Optional[int]]:
@@ -4884,6 +5147,7 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--merge", metavar="PREV_GRAPH", help="Merge delta into previous graph.json ('latest', merge_handle, path, or slug).")
     parser.add_argument("--out-graph", help="Output path for merged graph.json (default: next to previous graph, or out-dir/graph.json).")
     parser.add_argument("--out-dir", help="Directory to write .svg, .html, and graph.json.")
+    parser.add_argument("--keep-history", action="store_true", help="Also emit immutable per-round <slug>-r<N>.html/.svg snapshots.")
     parser.add_argument("--emit-overview", action="store_true", help="Also emit a separate <slug>-overview.html file in round >= 2.")
     parser.add_argument("--image", metavar="IMAGE_PATH", help="Optional local raster image (PNG/JPEG/WebP/GIF; >2 MB auto-downscaled) for figure mode.")
     parser.add_argument("--no-auto-resize", action="store_true", help="Strictly reject raster images > 2 MB instead of auto-downscaling.")
@@ -5123,7 +5387,12 @@ def _run_impl(argv: Optional[Sequence[str]] = None) -> int:
 
     errors, warnings = lint_payload(payload, prev_data=prev_data)
     warnings = norm_warnings + [w for w in warnings if w not in norm_warnings]
-    if dir_warn:
+    merge_target_raw = _parse_merge_handle(args.merge)[0] if args.merge else ""
+    uses_explicit_target = bool(args.out_dir) or bool(
+        merge_target_raw
+        and (any(sep in merge_target_raw for sep in ("/", "\\")) or merge_target_raw.endswith(".json"))
+    )
+    if dir_warn and not uses_explicit_target:
         warnings.append(dir_warn)
     if errors:
         out_stream = sys.stdout if args.lint else sys.stderr

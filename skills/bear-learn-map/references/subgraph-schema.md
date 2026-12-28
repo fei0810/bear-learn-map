@@ -137,6 +137,13 @@ python3 -B "$SKILL_DIR/scripts/render_subgraph.py" --stdin --merge "<merge_handl
 JSON
 ```
 
+当用户表示“就先到这吧 / 停在这里”或选中收尾选项时，支持**零新增节点完结载荷**（无需硬凑新节点，脚本保持当前轮次号、置 `terminal: true`、清空 `next_hops`、将 HTML 默认视图切至「完整图谱」并可配合 `--export-md` 一次性导出完整学习笔记）：
+```bash
+python3 -B "$SKILL_DIR/scripts/render_subgraph.py" --stdin --merge "<merge_handle>" --export-md "<out_dir>/<slug>-notes.md" --report <<'JSON'
+{"terminal": true}
+JSON
+```
+
 ---
 
 ## 2. 渐进披露、读图与合并安全规则
@@ -147,7 +154,7 @@ JSON
    - 不在 `next_hops` 里的其他节点，页面会自动基于其相邻边关系合成有针对性的追问，不再千篇一律套用模板句。
 2. **读图模式（`mode: "figure"`、`pin` 双向锚点、`--image` 与 `--pdf`）**：
    - 每个节点必标 `source: "figure" | "model"`；来自原图的节点应填 `source_ref`（如 `"图 2B"`、`"右上角图例"`），渲染器会在详情面板、静态折叠卡片、卡片标签及大纲中直接展示 `source_ref`。
-   - 原图节点可附可选 `"pin": [x, y]`（点锚）或 `"pin": [x1, y1, x2, y2]`（区域框，左上角 `(0, 0)` 至右下角 `(100, 100)` 的百分比坐标，别名 `source_pin`/`bbox`）。嵌入原图后，页面会在原图上叠加等比编号热区，支持“点击原图热区 ↔ 高亮图谱卡片与详情”双向联动（无脚本下亦可通过 `#nd-<id>` 跳转折叠卡片；越界或格式异常的 `pin` 自动给警告并安全降级为文字胶囊，不阻塞出图）。
+   - 原图节点可附可选 `"pin": [x, y]`（点锚）或 `"pin": [x1, y1, x2, y2]`（区域框，左上角 `(0, 0)` 至右下角 `(100, 100)` 的百分比坐标，别名 `source_pin`/`bbox`；**全图总括型 `root` 节点勿填包住整张图的大外框 `pin`**）。嵌入原图后，页面会在原图上叠加等比编号热区（矩形角标内置于框角并自动四角防碰撞错位，不遮挡框外标题），支持“点击原图热区 ↔ 右侧吸顶/底部抽屉伴随详情面板同屏高亮”双向联动（无脚本下亦可通过 `#nd-<id>` 跳转折叠卡片；越界或格式异常的 `pin` 自动给警告并安全降级为文字胶囊，不阻塞出图）。
    - 传入 `--image <本地图片路径>`（支持 `PNG`/`JPEG`/`WebP`/`GIF`，先按文件头魔数校验并严格拒绝 SVG/HTML/脚本；`> 2 MB` 的合法高清截图自动无损/保真缩放到 `<= 1600px` 且 `<= 2 MB`，加 `--no-auto-resize` 可恢复硬性拒绝）或 `--pdf <本地PDF路径> [--page N] [--crop x1,y1,x2,y2]`（单页光栅化并支持 `0–100` 百分比 `[左X1, 上Y1, 右X2, 下Y2]` 裁剪）时，脚本将处理后的位图保存为 `<out_dir>/source_figure.<ext>`，在 `graph.json` 仅记录 `figure_file` 与 `figure_mime`（**严禁把 base64 写进 `graph.json`**），后续 `--merge` 轮次自动继承。对多栏论文页或密集子图，可先单独运行 `render_subgraph.py --pdf/--image ... --grid-preview /tmp/grid.png` 生成零外边距等尺寸 `0–100%` 刻度参考图辅助读取 `--crop` 与 `pin`，正式 `--report` 仍嵌入无网格干净原图。渲染 HTML 时：`<= 512 KB` 自动以 `data:` URI 内嵌实现单文件离线可读，`> 512 KB` 采用相对路径引用并给出提示。
 3. **学习笔记与矢量导出、多轮演进轨迹（`--export-md` / `--markdown`）**：
    - HTML 页面顶部自带一键 **「复制笔记」**（复制包含核心概念、相关概念、深入路径、三件套详情、待核验标注与下一步追问的完整 Markdown 笔记）和 **「下载 SVG」**（自动补齐独立 `<style>` 导出当前聚焦或完整图谱矢量文件）。
@@ -157,7 +164,7 @@ JSON
    - **绝不模糊改写未知节点 ID**：任何不存在的 `node_id` 都会以退出码 4 报错，并在错误消息中列出相近候选 ID 与全部合法 ID。
    - **防跨图误合并**：`--merge "<merge_handle>"` 会同时核验文件路径、`graph_id` 与轮次 `#rN`；使用 `--merge latest` 时，载荷必须带有匹配的 `graph_id`（或 `slug`），缺失或不匹配直接拒绝并列出可用图谱。
    - **冲突检测**：`add_nodes` 若命中已存在节点 ID 且任何非空字段（`label`/`summary`/`detail`/`english`/`source`/`source_ref`）不一致，直接报错拒绝静默覆盖；`add_edges` 与 `add_closure_edges` 存在结构冲突同样报错。
-   - **单轮快照与单 HTML 双视图**：每轮同时写出 `<slug>-traverse.html`/`.svg` 与不可变快照 `<slug>-r<round>.html`/`.svg`。第 2 轮起单个 HTML 内自带纯 CSS“聚焦视图 / 完整图谱”切换，默认不再写出重复的 `<slug>-overview.html`（需时显式加 `--emit-overview`）。
+   - **单文件原地迭代与内嵌全轮次视图**：默认在目标目录只维护唯一 `<slug>.html`、`<slug>.svg` 与 `graph.json`（每轮 `--merge` 原子原地更新同一个 `<slug>.html`，不堆积 `-r1..-rN.html` 或 `-traverse.html`；仅显式传 `--keep-history` 时额外输出 `-r<round>.html`/`.svg`，显式传 `--emit-overview` 时额外输出 `<slug>-overview.html`）。第 2 轮起单个 `<slug>.html` 内同时集成“聚焦视图 / 完整图谱”纯 CSS 切换与各历史轮次聚焦子图（通过顶部「轮次轨迹」一键回看任意轮次）。
 
 ---
 

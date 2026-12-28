@@ -46,9 +46,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def _tree_hashes(root_dir: Path) -> Dict[str, str]:
+    resolved_root = root_dir.resolve()
     out: Dict[str, str] = {}
-    for p in sorted(root_dir.rglob("*")):
-        rel_parts = p.relative_to(root_dir).parts
+    for p in sorted(resolved_root.rglob("*")):
+        rel_parts = p.relative_to(resolved_root).parts
         if any(part in JUNK_NAMES for part in rel_parts):
             continue
         if p.is_file():
@@ -219,8 +220,45 @@ def main() -> int:
         return verify_installed(roots, src_dir)
 
     expected = _tree_hashes(src_dir)
-    for root in roots:
+    primary_dst: Path | None = None
+    codex_home_env = os.environ.get("CODEX_HOME", "").strip()
+    codex_skills_root = (Path(codex_home_env).expanduser() if codex_home_env else Path.home() / ".codex") / "skills"
+    for idx, root in enumerate(roots):
+        # Codex Desktop scans both ~/.agents/skills and ~/.codex/skills and deduplicates by realpath.
+        # Linking ~/.codex/skills/bear-learn-map -> ~/.agents/skills/bear-learn-map prevents duplicate '$' menu entries.
+        if (
+            idx > 0
+            and primary_dst is not None
+            and os.name != "nt"
+            and not args.workspace
+            and root == codex_skills_root
+        ):
+            try:
+                root.mkdir(parents=True, exist_ok=True)
+                dst = root / SKILL_NAME
+                tmp_link = root / f".{SKILL_NAME}.link.{os.getpid()}"
+                _remove_existing(tmp_link)
+                os.symlink(str(primary_dst), str(tmp_link))
+                if dst.exists() and not dst.is_symlink() and dst.is_dir():
+                    backup = root / f".{SKILL_NAME}.bak.{os.getpid()}"
+                    _remove_existing(backup)
+                    os.replace(str(dst), str(backup))
+                    try:
+                        os.replace(str(tmp_link), str(dst))
+                        _remove_existing(backup)
+                    except Exception:
+                        if backup.exists() and not dst.exists():
+                            os.replace(str(backup), str(dst))
+                        raise
+                else:
+                    os.replace(str(tmp_link), str(dst))
+                print(f"[LINKED] {dst} -> {primary_dst}")
+                continue
+            except OSError:
+                pass
         dst = _install_atomic(src_dir, root, expected)
+        if idx == 0:
+            primary_dst = dst.resolve()
         print(f"[INSTALLED] {dst}")
 
     return 0

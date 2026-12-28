@@ -1,6 +1,6 @@
 {
   "name": "bear-learn-map",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Explain any concept, mechanism, or diagram as a clickable knowledge map (core idea, related ideas, deeper paths) with multi-round follow-ups across Antigravity, DSH, Claude Code, and Codex.",
   "author": {
     "name": "熊言熊语"

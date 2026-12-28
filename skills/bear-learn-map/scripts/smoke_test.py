@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency standalone smoke test suite for bear-learn-map v1.4.1.
+"""Zero-dependency standalone smoke test suite for bear-learn-map v1.5.0.
 
 Runs completely isolated using temporary DSH_AGENTS_HOME, CLAUDE_CONFIG_DIR,
 CODEX_HOME, and temporary cwds, with all core test payloads embedded so the
@@ -163,7 +163,7 @@ def _figure_graph() -> Dict[str, Any]:
 
 
 def test_contrast_and_aabb() -> None:
-    assert rs.RENDERER_VERSION == "1.4.1", f"Expected RENDERER_VERSION 1.4.1, got {rs.RENDERER_VERSION}"
+    assert rs.RENDERER_VERSION == "1.5.0", f"Expected RENDERER_VERSION 1.5.0, got {rs.RENDERER_VERSION}"
     assert rs.SCHEMA_VERSION == "1.2", f"Expected SCHEMA_VERSION 1.2, got {rs.SCHEMA_VERSION}"
 
     ok, failures = rs.check_palette_contrast()
@@ -399,12 +399,16 @@ def test_compact_format_and_report_contract(home: Path, cwd: Path) -> None:
     expected_handle_r1 = f"{rep1['graph_path']}@{rep1['graph_id']}#r1"
     assert rep1["merge_handle"] == expected_handle_r1, f"Bad merge_handle: {rep1['merge_handle']} != {expected_handle_r1}"
 
-    r1_html_snap = Path(rep1["round_html_path"])
-    r1_svg_snap = Path(rep1["round_svg_path"])
-    assert r1_html_snap.name == "compact-kv-r1.html" and r1_html_snap.is_file()
-    assert r1_svg_snap.name == "compact-kv-r1.svg" and r1_svg_snap.is_file()
+    r1_html = Path(rep1["html_path"])
+    r1_svg = Path(rep1["svg_path"])
+    assert r1_html.name == "compact-kv.html" and r1_html.is_file()
+    assert r1_svg.name == "compact-kv.svg" and r1_svg.is_file()
+    assert rep1["round_html_path"] == rep1["html_path"], "Default single-file mode must point round_html_path to <slug>.html"
+    assert rep1["round_svg_path"] == rep1["svg_path"], "Default single-file mode must point round_svg_path to <slug>.svg"
+    assert not (out_dir / "compact-kv-r1.html").exists(), "Default mode must not spawn -r1.html"
+    assert not (out_dir / "compact-kv-traverse.html").exists(), "Default mode must not spawn -traverse.html"
     assert not (out_dir / "compact-kv-overview.html").exists(), "R1 must not emit overview.html"
-    r1_snap_bytes = r1_html_snap.read_bytes()
+    r1_bytes = r1_html.read_bytes()
 
     persisted1 = json.loads(Path(rep1["graph_path"]).read_text(encoding="utf-8"))
     assert persisted1["schema_version"] == "1.2"
@@ -439,12 +443,34 @@ def test_compact_format_and_report_contract(home: Path, cwd: Path) -> None:
     assert rep2["round"] == 2 and rep2["focus_id"] == "s2"
     assert rep2["merge_handle"] == f"{rep2['graph_path']}@{rep2['graph_id']}#r2"
 
-    # R1 snapshot must remain untouched after R2, while R2 snapshot exists and overview.html is omitted by default
-    assert r1_html_snap.read_bytes() == r1_snap_bytes, "Immutable -r1.html snapshot was mutated by Round 2!"
-    assert Path(rep2["round_html_path"]).name == "compact-kv-r2.html" and Path(rep2["round_html_path"]).is_file()
-    assert Path(rep2["round_svg_path"]).name == "compact-kv-r2.svg" and Path(rep2["round_svg_path"]).is_file()
-    assert not (out_dir / "compact-kv-overview.html").exists(), "R2 must not emit -overview.html without --emit-overview"
+    # Single-file in-place iteration: <slug>.html is updated in-place, ZERO -r1/-r2/-traverse HTML proliferation!
+    assert Path(rep2["html_path"]) == r1_html and r1_html.is_file()
+    assert r1_html.read_bytes() != r1_bytes, "Single <slug>.html must update in-place on Round 2!"
+    assert rep2["round_html_path"] == rep2["html_path"] and Path(rep2["svg_path"]).name == "compact-kv.svg"
+    html_files_default = sorted(p.name for p in out_dir.glob("*.html"))
+    assert html_files_default == ["compact-kv.html"], f"Expected ONLY single compact-kv.html, got {html_files_default}"
+    svg_files_default = sorted(p.name for p in out_dir.glob("*.svg"))
+    assert svg_files_default == ["compact-kv.svg"], f"Expected ONLY single compact-kv.svg, got {svg_files_default}"
     assert not rep2.get("overview_html_path"), f"overview_html_path must be empty/omitted by default: {rep2.get('overview_html_path')}"
+
+    # Opt-in --keep-history explicitly writes -r<N>.html/.svg when requested
+    d3_hist = {
+        "focus": "s2_long",
+        "lanes": [{"title": "量化压缩", "steps": [{"id": "s3_fp8", "label": "FP8 KV 量化", "summary": "带宽减半。", "rel": "压缩", "type": "supports"}]}],
+        "next": [["s3_fp8", "误差分析", "FP8 量化误差边界？"], ["s2_iec", "回到单位", "单位换算？"]],
+    }
+    p3_hist = _run_cli(
+        ["--stdin", "--merge", rep2["merge_handle"], "--keep-history", "--report"],
+        cwd, home, json.dumps(d3_hist, ensure_ascii=False),
+    )
+    assert p3_hist.returncode == 0, f"R3 --keep-history failed: {p3_hist.stdout} {p3_hist.stderr}"
+    rep3 = json.loads(p3_hist.stdout)
+    assert Path(rep3["html_path"]).name == "compact-kv.html"
+    assert Path(rep3["round_html_path"]).name == "compact-kv-r3.html" and Path(rep3["round_html_path"]).is_file()
+    html3_txt = Path(rep3["html_path"]).read_text(encoding="utf-8")
+    assert 'class="view view-r2"' in html3_txt and '"2": "vr-r2"' in html3_txt, (
+        "Single living <slug>.html at Round 3 must embed Round 2's historical focus view (view-r2) for round-history switching!"
+    )
 
     # Stale handle (#r1 when graph is now at r2) and mismatched graph_id handle must fail
     stale_delta = {
@@ -456,15 +482,15 @@ def test_compact_format_and_report_contract(home: Path, cwd: Path) -> None:
     bad_id_handle = f"{rep2['graph_path']}@wrong-graph-id#r2"
     _assert_structured_error(_run_cli(["--stdin", "--merge", bad_id_handle], cwd, home, json.dumps(stale_delta, ensure_ascii=False)), (2, 4))
 
-    # --emit-overview opt-in writes <slug>-overview.html
-    p2_ov = _run_cli(
-        ["--stdin", "--merge", rep2["merge_handle"], "--emit-overview", "--report"],
-        cwd, home, json.dumps(compact_r2, ensure_ascii=False),
+    # --emit-overview opt-in writes <slug>-overview.html (test via zero-node terminal wrap-up on rep3)
+    p3_ov = _run_cli(
+        ["--stdin", "--merge", rep3["merge_handle"], "--emit-overview", "--report"],
+        cwd, home, json.dumps({"terminal": True}),
     )
-    assert p2_ov.returncode == 0, p2_ov.stderr
-    rep2_ov = json.loads(p2_ov.stdout)
+    assert p3_ov.returncode == 0, p3_ov.stderr
+    rep3_ov = json.loads(p3_ov.stdout)
     assert (out_dir / "compact-kv-overview.html").is_file(), "--emit-overview failed to write -overview.html"
-    assert rep2_ov.get("overview_html_path"), "Expected overview_html_path when --emit-overview is passed"
+    assert rep3_ov.get("overview_html_path"), "Expected overview_html_path when --emit-overview is passed"
 
 
 def test_semantics_dom_svg_and_layout_bugs(home: Path, cwd: Path) -> None:
@@ -1666,6 +1692,153 @@ def test_v141_grid_preview_permille_and_box_badge(home: Path, cwd: Path) -> None
     assert 'class="fig-box pin-low"' in html_s and 'class="fig-box"' in html_s, "Expected both pin-low and standard fig-box"
 
 
+def test_v150_zero_node_terminal_inspector_and_pin_anticollision(home: Path, cwd: Path) -> None:
+    """Verify v1.5.0 zero-node terminal wrap-up, default overview tab, silent --out-dir, sticky/drawer inspector, and pin anti-collision."""
+    src_png = home / "v150_src.png"
+    src_png.write_bytes(_make_png_bytes(160, 100))
+
+    # 1. Nested/colliding pin rectangles + thin footer strip -> anti-collision corner classes + workspace inspector markup
+    r1_payload = {
+        "format": "compact-1",
+        "slug": "v150-fig",
+        "mode": "figure",
+        "lang": "zh",
+        "question": "测试热区防碰撞与零节点收尾",
+        "root": {
+            "id": "root",
+            "label": "右两列组合框",
+            "summary": "外层两列框与第五列子框共享右上角时自动让位至左上角 pin-tl。",
+            "source": "figure",
+            "source_ref": "右两列",
+            "pin": [60, 25, 98, 67],
+        },
+        "rel": [
+            {
+                "id": "col5",
+                "label": "第 5 列卡片",
+                "summary": "右上角 (97,27) 与外框 (98,25) 距离 < 5.2%，内框优先保留右上角，外框让位至左上角 pin-tl。",
+                "rel": "末段模块",
+                "type": "part_of",
+                "source": "figure",
+                "source_ref": "右一卡片",
+                "pin": [80, 27, 97, 66],
+            },
+            {
+                "id": "foot",
+                "label": "底部单行总纲",
+                "summary": "高度 4% < 7.5% 自动使用 pin-thin 置于行上方留白。",
+                "rel": "分工总纲",
+                "type": "supports",
+                "source": "figure",
+                "source_ref": "页脚总纲",
+                "pin": [3, 92, 58, 96],
+            },
+        ],
+        "lanes": [
+            {
+                "title": "主路径",
+                "steps": [
+                    {
+                        "id": "s1",
+                        "label": "机理步骤",
+                        "summary": "补充模型机理步骤。",
+                        "rel": "展开",
+                        "type": "causes",
+                        "source": "model",
+                    }
+                ],
+            }
+        ],
+        "next": [
+            ["col5", "深入第五列", "展开第五列交付物。"],
+            ["s1", "深入机理步骤", "展开机理步骤边界。"],
+        ],
+    }
+
+    # Verify explicit --out-dir under a read-only DSH_AGENTS_HOME emits ZERO spurious fallback warnings
+    ro_home = home / "v150_ro_home"
+    ro_dsh = ro_home / "dsh_agents"
+    ro_dsh.mkdir(parents=True, exist_ok=True)
+    out_d = home / "v150_explicit_out"
+    try:
+        ro_dsh.chmod(0o555)
+        p1 = _run_cli(
+            ["--stdin", "--image", str(src_png), "--out-dir", str(out_d), "--report"],
+            cwd,
+            ro_home,
+            stdin_data=json.dumps(r1_payload, ensure_ascii=False),
+        )
+        assert p1.returncode == 0, f"v1.5.0 R1 failed: {p1.stdout} {p1.stderr}"
+        rep1 = json.loads(p1.stdout)
+        assert not any("fell back to" in w for w in rep1.get("warnings", [])), (
+            f"Explicit --out-dir must not emit spurious fallback warning: {rep1.get('warnings')}"
+        )
+
+        html1 = Path(rep1["round_html_path"]).read_text(encoding="utf-8")
+        assert 'class="workspace"' in html1 and 'id="detail-card"' in html1 and 'id="d-close"' in html1
+        assert 'class="fig-box pin-tl"' in html1, "Outer colliding wrapper box should yield to pin-tl"
+        assert 'class="fig-box pin-thin"' in html1, "Thin strip box (bh < 7.5%) should get pin-thin"
+        assert 'class="fig-box"' in html1, "Inner card box should keep clean default top-right fig-box"
+
+        # Round 2 normal expansion (brings round to 2 so dual focus/overview views exist)
+        d2 = {
+            "focus": "s1",
+            "lanes": [
+                {
+                    "title": "子展开",
+                    "steps": [
+                        {"id": "s2", "label": "第二步", "summary": "第 2 轮新增步骤。", "rel": "推进", "type": "causes", "source": "model"}
+                    ],
+                }
+            ],
+            "next": [
+                ["s2", "继续第二步", "继续展开 s2。"],
+                ["col5", "回看第五列", "回看第五列。"],
+            ],
+        }
+        p2 = _run_cli(
+            ["--stdin", "--merge", rep1["merge_handle"], "--report"],
+            cwd,
+            ro_home,
+            stdin_data=json.dumps(d2, ensure_ascii=False),
+        )
+        assert p2.returncode == 0, f"v1.5.0 R2 failed: {p2.stdout} {p2.stderr}"
+        rep2 = json.loads(p2.stdout)
+        assert rep2["round"] == 2 and rep2["terminal"] is False
+        assert not any("fell back to" in w for w in rep2.get("warnings", [])), rep2.get("warnings")
+        html2 = Path(rep2["round_html_path"]).read_text(encoding="utf-8")
+        assert 'id="vr-focus" checked' in html2, "Non-terminal R2 should default to focus view"
+
+        # Non-terminal empty delta MUST still fail with rc=4
+        _assert_structured_error(
+            _run_cli(["--stdin", "--merge", rep2["merge_handle"], "--report"], cwd, ro_home, stdin_data=json.dumps({"focus": "s2"})),
+            4,
+            "add_nodes must be a non-empty list",
+        )
+
+        # Zero-node terminal wrap-up ({"terminal": true} without focus or add_nodes!) + --export-md
+        notes_md = out_d / "wrapup-notes.md"
+        p_term = _run_cli(
+            ["--stdin", "--merge", rep2["merge_handle"], "--export-md", str(notes_md), "--report"],
+            cwd,
+            ro_home,
+            stdin_data=json.dumps({"terminal": True}),
+        )
+        assert p_term.returncode == 0, f"Zero-node terminal wrap-up failed: {p_term.stdout} {p_term.stderr}"
+        rep_t = json.loads(p_term.stdout)
+        assert rep_t["round"] == 2, f"Zero-node wrap-up should preserve round=2, got {rep_t['round']}"
+        assert rep_t["terminal"] is True and rep_t["next_hops"] == []
+        assert notes_md.is_file() and "第二步" in notes_md.read_text(encoding="utf-8")
+        html_t = Path(rep_t["round_html_path"]).read_text(encoding="utf-8")
+        assert 'id="vr-overview" checked' in html_t, "Terminal round HTML must default to Full map (vr-overview checked)"
+        assert "已完结" in html_t
+    finally:
+        try:
+            ro_dsh.chmod(0o755)
+        except OSError:
+            pass
+
+
 def main() -> int:
     test_contrast_and_aabb()
     with tempfile.TemporaryDirectory() as td:
@@ -1682,6 +1855,7 @@ def main() -> int:
         test_v132_triad_aliases_and_use_dedup(home, cwd)
         test_v140_export_round_filter_pins_and_pdf(home, cwd)
         test_v141_grid_preview_permille_and_box_badge(home, cwd)
+        test_v150_zero_node_terminal_inspector_and_pin_anticollision(home, cwd)
         test_multiround_28nodes_and_html(home, cwd)
         test_isolation_and_atomic_failure(home)
         test_repo_examples_and_installer(home, cwd)
