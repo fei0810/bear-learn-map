@@ -40,13 +40,18 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .fig-spot{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;line-height:1;text-decoration:none;cursor:pointer;z-index:2;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}
 .fig-spot:hover,.fig-spot:focus-visible{transform:translate(-50%,-50%) scale(1.14);background:var(--accent);outline:none;z-index:4}
 .fig-spot.on{transform:translate(-50%,-50%) scale(1.2);background:var(--clo);box-shadow:0 0 0 4px rgba(109,40,217,.32),0 2px 8px rgba(0,0,0,.4);z-index:5}
-.fig-box{position:absolute;border:2px solid var(--accent);border-radius:6px;background:rgba(59,91,219,.09);box-shadow:0 0 0 1.5px rgba(255,255,255,.86);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}
-.fig-box > span{position:absolute;top:-20px;left:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#1E2D4F;color:#FFFFFF;border:1.8px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,.35);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}
-.fig-box.pin-low > span{top:auto;bottom:-20px}
+.fig-box{position:absolute;border:1.8px solid rgba(59,91,219,.78);border-radius:6px;background:rgba(59,91,219,.05);box-shadow:0 0 0 1px rgba(255,255,255,.8);text-decoration:none;cursor:pointer;z-index:1;transition:border-color .15s,background .15s,box-shadow .15s,opacity .15s}
+.fig-box > span{position:absolute;top:3px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:6px;background:rgba(30,45,79,.88);color:#FFFFFF;border:1.5px solid rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.28);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:750;line-height:1}
+.fig-box.pin-tl > span{right:auto;left:3px}
+.fig-box.pin-br > span{top:auto;bottom:3px}
+.fig-box.pin-bl > span{top:auto;bottom:3px;right:auto;left:3px}
+.fig-box.pin-thin > span{top:-19px;left:-1px;right:auto;border-radius:999px}
+.fig-box.pin-thin-r > span{top:-19px;right:-1px;left:auto;border-radius:999px}
+.fig-box.pin-low > span{top:auto;bottom:-19px;left:-1px;right:auto;border-radius:999px}
 .fig-box:hover,.fig-box:focus-visible{border-color:var(--clo);background:rgba(109,40,217,.12);outline:none;z-index:3}
 .fig-box.on{border-color:var(--clo);border-width:2.5px;background:rgba(109,40,217,.16);box-shadow:0 0 0 3px rgba(109,40,217,.26),0 0 0 1.5px rgba(255,255,255,.9);z-index:4}
 .fig-box.on > span{background:var(--clo)}
-.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){opacity:.46}
+.src-fig-stage.has-sel .fig-spot:not(.on),.src-fig-stage.has-sel .fig-box:not(.on){opacity:.24}
 .src-fig figcaption{font-size:12.5px;color:var(--muted)}
 .src-fig-title{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);margin-bottom:8px}
 .fig-pins{display:flex;flex-wrap:wrap;gap:6px}
@@ -75,10 +80,29 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .nd-body p{margin:4px 0}
 .nd-meta{color:var(--muted);font-size:11.5px}
 .nd-q{margin-top:6px;padding:5px 8px;border:1px dashed var(--line);border-radius:8px;font-size:11.5px;color:var(--muted);user-select:all}
+.workspace{display:block}
 .lower{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin:16px auto 0;align-items:start}
 @media (max-width:820px){.lower{grid-template-columns:1fr}}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
 .panel h3{margin:0 0 10px;font-size:13px;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.panel-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.panel-hdr h3{margin:0}
+.drawer-close{display:none;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;line-height:1.4}
+.drawer-close:hover,.drawer-close:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+@keyframes bgt-pulse{0%{box-shadow:0 0 0 0 rgba(59,91,219,.42)}100%{box-shadow:0 0 0 6px rgba(59,91,219,0)}}
+.detail-panel.is-flash{animation:bgt-pulse .4s ease-out}
+@media (min-width:1180px){
+  body:not(.compact) .page{max-width:calc(var(--cw,1184px) + 400px)!important}
+  body:not(.compact) .top{max-width:none!important}
+  body:not(.compact) .workspace{display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:18px;align-items:start}
+  body:not(.compact) .stage{width:100%;min-width:0;margin:0}
+  body:not(.compact) .lower{display:flex;flex-direction:column;gap:14px;margin:0;max-width:none!important;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain}
+}
+@media (max-width:1179px){
+  body:not(.compact).drawer-open .page{padding-bottom:44vh}
+  body:not(.compact).drawer-open .detail-panel{position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:780px;margin:0 auto;max-height:44vh;overflow-y:auto;border-color:var(--accent);box-shadow:0 14px 38px rgba(15,23,42,.26),0 0 0 1px var(--accent)}
+  body:not(.compact).drawer-open .drawer-close{display:inline-flex;align-items:center}
+}
 .d-kicker{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:.04em}
 .d-title{margin:2px 0 0;font-size:19px;line-height:1.3;font-weight:700}
 .d-en{color:var(--muted);font-size:13px;margin-top:1px}
@@ -104,7 +128,7 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 .compact .page{padding:0}.compact .lower{margin-top:8px}.compact .hint{display:none}
 .compact .panel{padding:12px 14px}.compact .d-sum{font-size:13px}
 .lower-single{grid-template-columns:1fr}
-#vr-focus:checked ~ .stage .view:not(.view-focus){display:none}#vr-focus:checked ~ .top .seg label[for="vr-focus"]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}#vr-overview:checked ~ .stage .view:not(.view-overview){display:none}#vr-overview:checked ~ .top .seg label[for="vr-overview"]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+#vr-focus:checked ~ .workspace .view:not(.view-focus){display:none}#vr-focus:checked ~ .top .seg label[for="vr-focus"]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}#vr-overview:checked ~ .workspace .view:not(.view-overview){display:none}#vr-overview:checked ~ .top .seg label[for="vr-overview"]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 </style>
 <style id="bgt-svg-style">
 .bgt{--paper:#FAF8F4;--card:#FFFFFF;--ink:#1B2433;--muted:#5E6A7D;--line:#DCD6CA;--edge:#8B97A8;--hero:#1E2D4F;--hero-ink:#F7F5EF;--hero-sub:#BCC6DD;--clo:#6D28D9;--new:#0369A1;--warn:#9A4108;--c0:#3B5BDB;--c1:#0A7B6E;--c2:#B45309;--c3:#B8325B}
@@ -147,13 +171,14 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 </style>
 </head>
 <body class="">
-<div class="page" style="max-width:1224px">
+<div class="page" style="--cw:1184px;max-width:1224px">
   <input class="vr" type="radio" name="bgt-view" id="vr-focus" checked><input class="vr" type="radio" name="bgt-view" id="vr-overview">
   <header class="top" style="max-width:1184px">
-    <div class="top-title"><div class="kicker">知识地图 · 第 2 轮</div><h1>KV Cache（键值缓存）</h1></div>
+    <div class="top-title"><div class="kicker">知识地图 · 第 2 轮</div><h1>KV Cache（键值缓存）</h1><p class="q">为什么 KV Cache 能加快生成，却更占显存？</p></div>
     <div class="top-ctrl"><div class="seg" role="tablist"><label for="vr-focus" role="tab">聚焦视图</label><label for="vr-overview" role="tab">完整图谱</label></div><div class="act-bar"><button class="act-btn" id="btn-copy-md" type="button">复制笔记</button><button class="act-btn" id="btn-dl-svg" type="button">下载 SVG</button></div></div>
   </header>
-  <main class="stage" style="max-width:1184px">
+  <div class="workspace">
+    <main class="stage" style="max-width:1184px">
 <nav class="rnd-bar" style="max-width:1184px" aria-label="轮次轨迹"><span class="rnd-lbl">轮次轨迹</span><button class="rnd-pill on" type="button" data-rnd="all">全部 (15)</button><button class="rnd-pill" type="button" data-rnd="1">第 1 轮 (10)</button><button class="rnd-pill" type="button" data-rnd="2">第 2 轮新增 (5)</button></nav>
 <div class="view view-focus" style="max-width:1184px">
 <svg class="bgt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 915" width="100%" role="group" aria-label="算清显存账单" style="max-width:1184px;height:auto;display:block;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC','Segoe UI',sans-serif;">
@@ -288,17 +313,19 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
 
 </div>
 <details class="all-nodes" style="max-width:1184px"><summary>全部节点详情索引（15 个节点，无脚本亦可逐项阅读）</summary><div class="nd-grid"><details id="nd-idx" class="nd-card" data-round="1" open><summary>KV Cache（键值缓存）<span class="nd-role">核心概念</span></summary><div class="nd-body"><p class="nd-meta">KV Cache</p><p>自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。</p><p class="nd-meta">关联关系：← 自回归逐 token 生成（运行前提） ； ← 注意力的计算量（浪费的来源） ； ↔ 缓存的优化方法（替代与优化） ； → 复用历史结果（省掉重算） ； → 缓存里存了什么（缓存内容）</p><p class="nd-meta">类比：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）</p><div class="nd-q">追问：结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。</div></div></details><details id="nd-n_ar" class="nd-card" data-round="1" open><summary>自回归逐 token 生成<span class="nd-role">相关概念 · 运行前提</span></summary><div class="nd-body"><p class="nd-meta">Autoregressive Decoding</p><p>模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（运行前提）</p><div class="nd-q">追问：结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。</div></div></details><details id="nd-n_quad" class="nd-card" data-round="1" open><summary>注意力的计算量<span class="nd-role">相关概念 · 浪费的来源</span></summary><div class="nd-body"><p class="nd-meta">Quadratic Attention Cost</p><p>在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。</p><p class="nd-meta">关联关系：→ KV Cache（键值缓存）（浪费的来源）</p><div class="nd-q">追问：结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。</div></div></details><details id="nd-n_alt" class="nd-card" data-round="1" open><summary>缓存的优化方法<span class="nd-role">相关概念 · 替代与优化</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Optimizations</p><p>减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。</p><p class="nd-meta">关联关系：↔ KV Cache（键值缓存）（替代与优化）</p><div class="nd-q">追问：结合「缓存的优化方法」与「KV Cache（键值缓存）」的「替代与优化」关系，具体展开「缓存的优化方法」的作用机制与适用条件。</div></div></details><details id="nd-d1" class="nd-card" data-round="1" open><summary>复用历史结果<span class="nd-role">路径 1 · 为什么快 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">Recompute vs Reuse</p><p>在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（省掉重算） ； → 仍需读取多少历史（量化收益）</p><div class="nd-q">追问：沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d2" class="nd-card" data-round="1" open><summary>仍需读取多少历史<span class="nd-role">路径 1 · 为什么快 · 第 2 步</span></summary><div class="nd-body"><p class="nd-meta">Per-step Complexity</p><p>固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。</p><p class="nd-meta">口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。</p><p class="nd-meta">关联关系：← 复用历史结果（量化收益） ； → 延迟与吞吐（落到延迟）</p><div class="nd-q">追问：沿着「为什么快」展开「仍需读取多少历史」（与「复用历史结果」：量化收益）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d3" class="nd-card" data-round="1" open><summary>延迟与吞吐<span class="nd-role">路径 1 · 为什么快 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Latency &amp; Throughput Gain</p><p>省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。</p><p class="nd-meta">关联关系：← 仍需读取多少历史（落到延迟）</p><div class="nd-q">追问：沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d4" class="nd-card" data-round="1" open><summary>缓存里存了什么<span class="nd-role">路径 2 · 为什么贵 · 第 1 步</span></summary><div class="nd-body"><p class="nd-meta">What Is Cached</p><p>每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。</p><p class="nd-meta">关联关系：← KV Cache（键值缓存）（缓存内容） ； → 算清显存账单（逐项相乘）</p><div class="nd-q">追问：沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-d5" class="nd-card" data-round="1" open><summary>算清显存账单<span class="nd-role">当前聚焦</span></summary><div class="nd-body"><p class="nd-meta">KV Cache Memory Formula</p><p>等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</p><p class="nd-meta">成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。</p><p class="nd-meta">关联关系：← 缓存里存了什么（逐项相乘） ； → 长上下文与并发（放大瓶颈） ； ← 先看模型与精度（参数来源） ； ← 实际用量为何不同（实际偏差） ； → 每个词元占 0.5 MiB（代入配置）</p><div class="nd-q">追问：结合「算清显存账单」与「缓存里存了什么」的「逐项相乘」关系，具体展开「算清显存账单」的作用机制与适用条件。</div></div></details><details id="nd-d6" class="nd-card" data-round="1" open><summary>长上下文与并发<span class="nd-role">路径 2 · 为什么贵 · 第 3 步</span></summary><div class="nd-body"><p class="nd-meta">Context &amp; Batch Amplification</p><p>其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。</p><p class="nd-meta">关联关系：← 算清显存账单（放大瓶颈）</p><div class="nd-q">追问：沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-b1" class="nd-card" data-round="2" open><summary>先看模型与精度<span class="nd-role">相关概念 · 参数来源</span></summary><div class="nd-body"><p>从模型配置中找层数、KV 头数和头维度，再确认缓存精度。分组查询注意力中，KV 头数可以少于查询头数。</p><p class="nd-meta">关联关系：→ 算清显存账单（参数来源）</p><div class="nd-q">追问：结合「先看模型与精度」与「算清显存账单」的「参数来源」关系，具体展开「先看模型与精度」的作用机制与适用条件。</div></div></details><details id="nd-b2" class="nd-card" data-round="2" open><summary>实际用量为何不同<span class="nd-role">相关概念 · 实际偏差</span></summary><div class="nd-body"><p>理论值只计算有效的 K 和 V。预分配、分块和内存对齐会影响实际占用，模型权重和临时张量还会额外消耗显存。</p><p class="nd-meta">关联关系：→ 算清显存账单（实际偏差）</p><div class="nd-q">追问：显存分配器的预留、碎片、临时激活分别占多少？PagedAttention 的块式管理如何把浪费压下来？</div></div></details><details id="nd-c1" class="nd-card" data-round="2" open><summary>每个词元占 0.5 MiB<span class="nd-role">路径 1 · 逐项算一遍 · 第 1 步</span></summary><div class="nd-body"><p>假设有 32 层、32 个 KV 头，头维度为 128，每个元素占 2 字节。每个词元要存 2 × 32 × 32 × 128 × 2 = 524,288 字节，即 0.5 MiB。</p><p class="nd-meta">若模型改用分组查询注意力（GQA）将 KV 头数从 32 减至 8，其他条件不变，每词元缓存立即等比降至 0.125 MiB（128 KiB）。</p><p class="nd-meta">关联关系：← 算清显存账单（代入配置） ； → 长度改变，容量怎么变（乘以长度）</p><div class="nd-q">追问：换成 70B、MoE 或 fp8/int8 量化模型，每 token 的 KV 开销各是多少？GQA 会把公式里的哪一项改掉？</div></div></details><details id="nd-c2" class="nd-card" data-round="2" open><summary>长度改变，容量怎么变<span class="nd-role">路径 1 · 逐项算一遍 · 第 2 步</span></summary><div class="nd-body"><p>沿用这组假设，单条序列缓存 4,096 个词元时占 2 GiB。增加到 32,768 个时占 16 GiB，131,072 个时占 64 GiB。这里只做容量推算。</p><p class="nd-meta">关联关系：← 每个词元占 0.5 MiB（乘以长度） ； → 再算多条请求（增加并发）</p><div class="nd-q">追问：沿着「逐项算一遍」展开「长度改变，容量怎么变」（与「每个词元占 0.5 MiB」：乘以长度）：它的具体机理、成立前提与失效边界是什么？</div></div></details><details id="nd-c3" class="nd-card" data-round="2" open><summary>再算多条请求<span class="nd-role">路径 1 · 逐项算一遍 · 第 3 步</span></summary><div class="nd-body"><p>当每条序列缓存 32,768 个词元，8 条独立序列不共享前缀时，共需 8 × 16 = 128 GiB 缓存。这里没有计入权重与临时张量。</p><p class="nd-meta">关联关系：← 长度改变，容量怎么变（增加并发）</p><div class="nd-q">追问：并发批量 b 进入公式后，显存和吞吐怎么互相牵制？为什么增大 batch 提高吞吐却可能触发 OOM，常见的调度与抢占策略怎么取舍？</div></div></details></div></details>
-  </main>
-  <section class="lower" style="max-width:1184px">
-    <article class="panel" aria-live="polite"><h3>详情</h3><div id="detail"><div class="d-kicker" id="d-kicker">当前聚焦</div><h2 class="d-title" id="d-title">算清显存账单</h2><div class="d-en" id="d-en">KV Cache Memory Formula</div><div class="d-src" id="d-src" hidden></div><p class="d-sum" id="d-sum">等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</p><p class="d-detail" id="d-detail">成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。</p><div class="d-note" id="d-note" hidden></div><div class="d-warn" id="d-warn" hidden></div><div class="d-ask"><input id="d-q" type="text" readonly value="结合「算清显存账单」与「缓存里存了什么」的「逐项相乘」关系，具体展开「算清显存账单」的作用机制与适用条件。" aria-label="复制追问"/><button class="btn" id="d-copy" type="button">复制追问</button></div></div><div class="hint">点击图中任意卡片查看详情，再复制追问发给助手即可继续。</div></article>
-    <aside class="panel"><h3>接下来想了解哪个</h3><ul class="hops"><li><button class="hop" type="button" data-node="c3"><b>并发账怎么算<em>推荐</em></b><span>并发批量 b 进入公式后，显存和吞吐怎么互相牵制？为什么增大 batch 提高吞吐却可能触发 OOM，常见的调度与抢占策略怎么取舍？</span></button></li><li><button class="hop" type="button" data-node="b2"><b>实际占用为何更高</b><span>显存分配器的预留、碎片、临时激活分别占多少？PagedAttention 的块式管理如何把浪费压下来？</span></button></li><li><button class="hop" type="button" data-node="c1"><b>换成别的模型</b><span>换成 70B、MoE 或 fp8/int8 量化模型，每 token 的 KV 开销各是多少？GQA 会把公式里的哪一项改掉？</span></button></li></ul></aside>
-  </section>
+    </main>
+    <section class="lower" id="inspector" style="max-width:1184px">
+      <article class="panel detail-panel" id="detail-card" aria-live="polite"><div class="panel-hdr"><h3>详情</h3><button class="drawer-close" id="d-close" type="button">收起 ✕</button></div><div id="detail"><div class="d-kicker" id="d-kicker">当前聚焦</div><h2 class="d-title" id="d-title">算清显存账单</h2><div class="d-en" id="d-en">KV Cache Memory Formula</div><div class="d-src" id="d-src" hidden></div><p class="d-sum" id="d-sum">等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。</p><p class="d-detail" id="d-detail">成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。</p><div class="d-note" id="d-note" hidden></div><div class="d-warn" id="d-warn" hidden></div><div class="d-ask"><input id="d-q" type="text" readonly value="结合「算清显存账单」与「缓存里存了什么」的「逐项相乘」关系，具体展开「算清显存账单」的作用机制与适用条件。" aria-label="复制追问"/><button class="btn" id="d-copy" type="button">复制追问</button></div></div><div class="hint">点击图中任意卡片查看详情，再复制追问发给助手即可继续。</div></article>
+      <aside class="panel"><h3>接下来想了解哪个</h3><ul class="hops"><li><button class="hop" type="button" data-node="c3"><b>并发账怎么算<em>推荐</em></b><span>并发批量 b 进入公式后，显存和吞吐怎么互相牵制？为什么增大 batch 提高吞吐却可能触发 OOM，常见的调度与抢占策略怎么取舍？</span></button></li><li><button class="hop" type="button" data-node="b2"><b>实际占用为何更高</b><span>显存分配器的预留、碎片、临时激活分别占多少？PagedAttention 的块式管理如何把浪费压下来？</span></button></li><li><button class="hop" type="button" data-node="c1"><b>换成别的模型</b><span>换成 70B、MoE 或 fp8/int8 量化模型，每 token 的 KV 开销各是多少？GQA 会把公式里的哪一项改掉？</span></button></li></ul></aside>
+    </section>
+  </div>
 </div>
 <script>
 (function () {
   var DATA = {"idx": {"label": "KV Cache（键值缓存）", "english": "KV Cache", "summary": "自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。", "detail": "", "analogy": "把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。", "limit": "这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。", "kicker": "核心概念", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「KV Cache（键值缓存）」与「自回归逐 token 生成」的「运行前提」关系，具体展开「KV Cache（键值缓存）」的作用机制与适用条件。"}, "n_ar": {"label": "自回归逐 token 生成", "english": "Autoregressive Decoding", "summary": "模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 运行前提", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「自回归逐 token 生成」与「KV Cache（键值缓存）」的「运行前提」关系，具体展开「自回归逐 token 生成」的作用机制与适用条件。"}, "n_quad": {"label": "注意力的计算量", "english": "Quadratic Attention Cost", "summary": "在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 浪费的来源", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「注意力的计算量」与「KV Cache（键值缓存）」的「浪费的来源」关系，具体展开「注意力的计算量」的作用机制与适用条件。"}, "n_alt": {"label": "缓存的优化方法", "english": "KV Cache Optimizations", "summary": "减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 替代与优化", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「缓存的优化方法」与「KV Cache（键值缓存）」的「替代与优化」关系，具体展开「缓存的优化方法」的作用机制与适用条件。"}, "d1": {"label": "复用历史结果", "english": "Recompute vs Reuse", "summary": "在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 1 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么快」展开「复用历史结果」（与「KV Cache（键值缓存）」：省掉重算）：它的具体机理、成立前提与失效边界是什么？"}, "d2": {"label": "仍需读取多少历史", "english": "Per-step Complexity", "summary": "固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。", "detail": "口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 2 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么快」展开「仍需读取多少历史」（与「复用历史结果」：量化收益）：它的具体机理、成立前提与失效边界是什么？"}, "d3": {"label": "延迟与吞吐", "english": "Latency & Throughput Gain", "summary": "省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 为什么快 · 第 3 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么快」展开「延迟与吞吐」（与「仍需读取多少历史」：落到延迟）：它的具体机理、成立前提与失效边界是什么？"}, "d4": {"label": "缓存里存了什么", "english": "What Is Cached", "summary": "每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 1 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么贵」展开「缓存里存了什么」（与「KV Cache（键值缓存）」：缓存内容）：它的具体机理、成立前提与失效边界是什么？"}, "d5": {"label": "算清显存账单", "english": "KV Cache Memory Formula", "summary": "等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。", "detail": "成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。", "analogy": "", "limit": "", "kicker": "当前聚焦", "unverified": [], "source_ref": "", "round": 1, "prompt": "结合「算清显存账单」与「缓存里存了什么」的「逐项相乘」关系，具体展开「算清显存账单」的作用机制与适用条件。"}, "d6": {"label": "长上下文与并发", "english": "Context & Batch Amplification", "summary": "其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 2 · 为什么贵 · 第 3 步", "unverified": [], "source_ref": "", "round": 1, "prompt": "沿着「为什么贵」展开「长上下文与并发」（与「算清显存账单」：放大瓶颈）：它的具体机理、成立前提与失效边界是什么？"}, "b1": {"label": "先看模型与精度", "english": "", "summary": "从模型配置中找层数、KV 头数和头维度，再确认缓存精度。分组查询注意力中，KV 头数可以少于查询头数。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 参数来源", "unverified": [], "source_ref": "", "round": 2, "prompt": "结合「先看模型与精度」与「算清显存账单」的「参数来源」关系，具体展开「先看模型与精度」的作用机制与适用条件。"}, "b2": {"label": "实际用量为何不同", "english": "", "summary": "理论值只计算有效的 K 和 V。预分配、分块和内存对齐会影响实际占用，模型权重和临时张量还会额外消耗显存。", "detail": "", "analogy": "", "limit": "", "kicker": "相关概念 · 实际偏差", "unverified": [], "source_ref": "", "round": 2, "prompt": "显存分配器的预留、碎片、临时激活分别占多少？PagedAttention 的块式管理如何把浪费压下来？"}, "c1": {"label": "每个词元占 0.5 MiB", "english": "", "summary": "假设有 32 层、32 个 KV 头，头维度为 128，每个元素占 2 字节。每个词元要存 2 × 32 × 32 × 128 × 2 = 524,288 字节，即 0.5 MiB。", "detail": "若模型改用分组查询注意力（GQA）将 KV 头数从 32 减至 8，其他条件不变，每词元缓存立即等比降至 0.125 MiB（128 KiB）。", "analogy": "", "limit": "", "kicker": "路径 1 · 逐项算一遍 · 第 1 步", "unverified": [], "source_ref": "", "round": 2, "prompt": "换成 70B、MoE 或 fp8/int8 量化模型，每 token 的 KV 开销各是多少？GQA 会把公式里的哪一项改掉？"}, "c2": {"label": "长度改变，容量怎么变", "english": "", "summary": "沿用这组假设，单条序列缓存 4,096 个词元时占 2 GiB。增加到 32,768 个时占 16 GiB，131,072 个时占 64 GiB。这里只做容量推算。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 逐项算一遍 · 第 2 步", "unverified": [], "source_ref": "", "round": 2, "prompt": "沿着「逐项算一遍」展开「长度改变，容量怎么变」（与「每个词元占 0.5 MiB」：乘以长度）：它的具体机理、成立前提与失效边界是什么？"}, "c3": {"label": "再算多条请求", "english": "", "summary": "当每条序列缓存 32,768 个词元，8 条独立序列不共享前缀时，共需 8 × 16 = 128 GiB 缓存。这里没有计入权重与临时张量。", "detail": "", "analogy": "", "limit": "", "kicker": "路径 1 · 逐项算一遍 · 第 3 步", "unverified": [], "source_ref": "", "round": 2, "prompt": "并发批量 b 进入公式后，显存和吞吐怎么互相牵制？为什么增大 batch 提高吞吐却可能触发 OOM，常见的调度与抢占策略怎么取舍？"}};
   var MD_NOTES = "# KV Cache（键值缓存） (KV Cache)\n\n> **问题**：为什么 KV Cache 能加快生成，却更占显存？\n> 第 2 轮（共 15 个节点） · 当前学习路径：KV Cache（键值缓存） › 缓存里存了什么 › 算清显存账单\n\n## 核心概念\n\n- **KV Cache（键值缓存）**：自回归解码时，每层保留历史词元的键和值。下一步只为新词元计算 K 和 V，再用当前查询与历史及当前的键和值做注意力计算。\n  - **类比**：把已经算出的结果写在草稿纸上。做下一步时，先翻看前面记下的结果。（边界：这个比喻只说明复用。对全注意力来说，翻看历史本身也要花时间。）\n\n## 相关概念\n\n- ← [运行前提] **自回归逐 token 生成** (Autoregressive Decoding)：模型一次只出一个 token，再把新 token 接回输入继续算下一个。正因历史 token 每一步都重复出现，缓存才有复用价值。\n- ↔ [替代与优化] **缓存的优化方法** (KV Cache Optimizations)：减少 KV 头数、降低存储精度或限制保留的历史长度，都能缩小缓存。分页管理则主要减少实际分配时浪费的空间。\n- ← [浪费的来源] **注意力的计算量** (Quadratic Attention Cost)：在标准因果自注意力中，长度为 n 的整段前缀有约 n²/2 对有效的查询和键。若每次都重算整个前缀，这些配对就会重复计算。\n\n## 深入路径\n\n### 路径 1：为什么快\n\n1. → [省掉重算] **复用历史结果** (Recompute vs Reuse)：在因果注意力中，新词元不会改变历史词元已有的键和值。保存它们以后，每步只需计算新词元的 K 和 V。\n2. → [量化收益] **仍需读取多少历史** (Per-step Complexity)：固定模型结构，比较全前缀重算和使用缓存的单步解码。前者的注意力计算量随长度 n 平方增长，后者只处理一行查询，仍随 n 线性增长。\n   - **深入解析**：口径区分：缓存消除的是历史前缀的重复 K/V 线性投影（单步投影从 O(n) 降为 O(1)），但因果注意力打分 Q_t·K_{1:n}^T 仍需读取全部已存键值，单步访存与内积仍随 n 线性增长。\n3. → [落到延迟] **延迟与吞吐** (Latency & Throughput Gain)：省去重复计算通常能缩短生成时间。长上下文中，读取大量历史键值也可能成为瓶颈，实际收益取决于硬件与负载。\n\n### 路径 2：为什么贵\n\n1. → [缓存内容] **缓存里存了什么** (What Is Cached)：每层分别保存 K 和 V。对普通等长批次，两份张量的形状都是 [批量，KV 头数，已存词元数，头维度]。\n2. → [逐项相乘] **算清显存账单** (KV Cache Memory Formula)：等长、全注意力且各层配置相同时，缓存字节数 = 2 × 层数 × KV 头数 × 头维度 × 词元数 × 批量 × 每个元素的字节数。\n   - **深入解析**：成立前提：等长批次、标准因果全注意力、各层 KV 头数 H_kv 相同且请求间不共享前缀；容量采用 1024 进制二进制单位（1 MiB = 1,048,576 B，1 GiB = 1,024 MiB），不含模型权重与临时激活。\n3. → [放大瓶颈] **长上下文与并发** (Context & Batch Amplification)：其他条件相同，不共享前缀时，缓存长度或批量翻倍，理论缓存容量也翻倍。两项同时翻倍，容量变成四倍。\n\n### 路径 3：逐项算一遍（从「算清显存账单」展开）\n\n1. → [代入配置] **每个词元占 0.5 MiB** *（第 2 轮新增）*：假设有 32 层、32 个 KV 头，头维度为 128，每个元素占 2 字节。每个词元要存 2 × 32 × 32 × 128 × 2 = 524,288 字节，即 0.5 MiB。\n   - **深入解析**：若模型改用分组查询注意力（GQA）将 KV 头数从 32 减至 8，其他条件不变，每词元缓存立即等比降至 0.125 MiB（128 KiB）。\n2. → [乘以长度] **长度改变，容量怎么变** *（第 2 轮新增）*：沿用这组假设，单条序列缓存 4,096 个词元时占 2 GiB。增加到 32,768 个时占 16 GiB，131,072 个时占 64 GiB。这里只做容量推算。\n3. → [增加并发] **再算多条请求** *（第 2 轮新增）*：当每条序列缓存 32,768 个词元，8 条独立序列不共享前缀时，共需 8 × 16 = 128 GiB 缓存。这里没有计入权重与临时张量。\n\n### 路径 4：相关概念（从「算清显存账单」展开）\n\n1. ← [参数来源] **先看模型与精度** *（第 2 轮新增）*：从模型配置中找层数、KV 头数和头维度，再确认缓存精度。分组查询注意力中，KV 头数可以少于查询头数。\n2. ← [实际偏差] **实际用量为何不同** *（第 2 轮新增）*：理论值只计算有效的 K 和 V。预分配、分块和内存对齐会影响实际占用，模型权重和临时张量还会额外消耗显存。\n\n## 回扣与交汇\n\n- **算清显存账单** → **延迟与吞吐**：同一份缓存的两个面\n- **延迟与吞吐** → **KV Cache（键值缓存）**：回扣：快在省重算\n- **再算多条请求** → **长上下文与并发**：并发放大缓存开销\n\n## 下一步追问建议\n\n- [ ] **并发账怎么算** *（推荐）*：并发批量 b 进入公式后，显存和吞吐怎么互相牵制？为什么增大 batch 提高吞吐却可能触发 OOM，常见的调度与抢占策略怎么取舍？\n- [ ] **实际占用为何更高**：显存分配器的预留、碎片、临时激活分别占多少？PagedAttention 的块式管理如何把浪费压下来？\n- [ ] **换成别的模型**：换成 70B、MoE 或 fp8/int8 量化模型，每 token 的 KV 开销各是多少？GQA 会把公式里的哪一项改掉？\n";
-  var SVG_BASE = "kv-cache-speed-vs-memory-r2";
+  var ROUND_VIEWS = {"1": "vr-overview", "2": "vr-focus"};
+  var SVG_BASE = "kv-cache-speed-vs-memory";
   var nodeLinks = [].slice.call(document.querySelectorAll('.bgt .node-a'));
   var nodes = [].slice.call(document.querySelectorAll('.bgt .node'));
   var lines = [].slice.call(document.querySelectorAll('.bgt .edge[data-from], .bgt .rail[data-from], .bgt .edge-pill'));
@@ -335,9 +362,33 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
     document.body.removeChild(ta);
   }
   if (location.hash === '#overview' && $('vr-overview')) { $('vr-overview').checked = true; }
+  var mainViewId = ($('vr-overview') && $('vr-overview').checked) ? 'vr-overview' : 'vr-focus';
+  ['vr-focus', 'vr-overview'].forEach(function (vid) {
+    var el = $(vid);
+    if (!el) return;
+    el.addEventListener('change', function () {
+      if (!el.checked) return;
+      mainViewId = vid;
+      rndPills.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rnd') === 'all'); });
+      nodes.forEach(function (n) { n.classList.remove('is-round-dim', 'is-round-hit'); });
+      lines.forEach(function (l) { l.classList.remove('is-round-dim'); });
+      clos.forEach(function (c) { c.classList.remove('is-round-dim'); });
+      roundCards.forEach(function (c) { c.classList.remove('is-round-dim'); });
+    });
+  });
+  function countRoundNodesInView(viewKey, targetR) {
+    var box = document.querySelector('.view-' + viewKey);
+    if (!box) return 0;
+    var cnt = 0;
+    [].slice.call(box.querySelectorAll('.node')).forEach(function (n) {
+      if (parseInt(n.getAttribute('data-round') || '1', 10) === targetR) cnt++;
+    });
+    return cnt;
+  }
   function setRoundFilter(rVal) {
     rndPills.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rnd') === rVal); });
     if (rVal === 'all') {
+      if ($(mainViewId)) $(mainViewId).checked = true;
       nodes.forEach(function (n) { n.classList.remove('is-round-dim', 'is-round-hit'); });
       lines.forEach(function (l) { l.classList.remove('is-round-dim'); });
       clos.forEach(function (c) { c.classList.remove('is-round-dim'); });
@@ -345,14 +396,36 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
       return;
     }
     var targetR = parseInt(rVal, 10) || 1;
+    var mappedVid = ROUND_VIEWS[String(targetR)];
+    if (mappedVid && $(mappedVid)) {
+      var mappedKey = mappedVid.replace(/^vr-/, '');
+      var ovCnt = countRoundNodesInView('overview', targetR);
+      var mapCnt = countRoundNodesInView(mappedKey, targetR);
+      if (mainViewId !== 'vr-overview' || ovCnt < mapCnt || ovCnt === 0) {
+        $(mappedVid).checked = true;
+      } else if ($('vr-overview')) {
+        $('vr-overview').checked = true;
+      }
+    }
+    var activeBox = null;
+    [].slice.call(document.querySelectorAll('.view')).forEach(function (v) {
+      if (getComputedStyle(v).display !== 'none') activeBox = v;
+    });
     var firstHit = null;
+    var isOverviewActive = !!(activeBox && activeBox.classList.contains('view-overview'));
     nodes.forEach(function (n) {
       var nr = parseInt(n.getAttribute('data-round') || '1', 10);
       var hit = (nr === targetR);
-      if (hit && !firstHit) firstHit = n.getAttribute('data-id');
+      var keepHero = (!isOverviewActive && activeBox && activeBox.contains(n) && !!n.querySelector('rect.hero'));
+      if (hit && !firstHit && (!activeBox || activeBox.contains(n))) firstHit = n.getAttribute('data-id');
       n.classList.toggle('is-round-hit', hit);
-      n.classList.toggle('is-round-dim', !hit);
+      n.classList.toggle('is-round-dim', !hit && !keepHero);
     });
+    if (!firstHit) {
+      nodes.forEach(function (n) {
+        if (!firstHit && parseInt(n.getAttribute('data-round') || '1', 10) === targetR) firstHit = n.getAttribute('data-id');
+      });
+    }
     function edgeMatchesRound(f, t) {
       var rf = (DATA[f] && DATA[f].round) || 1, rt = (DATA[t] && DATA[t].round) || 1;
       if (targetR === 1) return rf === 1 && rt === 1;
@@ -382,14 +455,26 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
     setText('d-warn', p.unverified.length ? ('[' + "待核验" + '] ' + p.unverified.join('; ')) : '');
     $('d-q').value = p.prompt; $('d-copy').textContent = copyLabel;
   }
+  function closeDrawer() {
+    document.body.classList.remove('drawer-open');
+  }
+  function flashDetailCard() {
+    var dc = $('detail-card');
+    if (!dc) return;
+    dc.scrollTop = 0;
+    dc.classList.remove('is-flash');
+    void dc.offsetWidth;
+    dc.classList.add('is-flash');
+  }
   function clearSel() {
     nodes.forEach(function (n) { n.classList.remove('is-sel', 'is-dim'); });
     lines.forEach(function (l) { l.classList.remove('is-dim'); });
     clos.forEach(function (c) { c.classList.remove('is-active'); });
     hopBtns.forEach(function (b) { b.classList.remove('on'); });
     if (figStage) figStage.classList.remove('has-sel');
+    closeDrawer();
   }
-  function select(id) {
+  function select(id, fromUser) {
     var p = DATA[id]; if (!p) return;
     var rel = {}; rel[id] = 1;
     lines.forEach(function (l) {
@@ -415,18 +500,32 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
     });
     if (figStage) figStage.classList.toggle('has-sel', anySpotHit && figSpots.length > 1);
     showDetailOnly(id);
+    if (fromUser) {
+      if (window.innerWidth < 1180 && !document.body.classList.contains('compact')) {
+        document.body.classList.add('drawer-open');
+      }
+      flashDetailCard();
+    }
   }
   nodeLinks.forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); });
   });
   nodes.forEach(function (n) {
-    n.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); select(n.getAttribute('data-id')); });
+    n.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); select(n.getAttribute('data-id'), true); });
     n.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.getAttribute('data-id')); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.getAttribute('data-id'), true); }
     });
   });
   hopBtns.forEach(function (b) {
-    b.addEventListener('click', function (e) { e.preventDefault(); select(b.getAttribute('data-node')); });
+    b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); select(b.getAttribute('data-node'), true); });
+  });
+  if ($('d-close')) {
+    $('d-close').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); closeDrawer(); });
+  }
+  [].slice.call(document.querySelectorAll('svg.bgt')).forEach(function (svgEl) {
+    svgEl.addEventListener('click', function (e) {
+      if (!e.target.closest || !e.target.closest('.node')) closeDrawer();
+    });
   });
   rndPills.forEach(function (b) {
     b.addEventListener('click', function () { setRoundFilter(b.getAttribute('data-rnd') || 'all'); });
@@ -448,10 +547,13 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
   if ($('btn-dl-svg')) {
     $('btn-dl-svg').addEventListener('click', function () {
       var activeSvg = null;
+      var activeKey = 'focus';
       var views = [].slice.call(document.querySelectorAll('.view'));
       for (var i = 0; i < views.length; i++) {
         if (getComputedStyle(views[i]).display !== 'none') {
           activeSvg = views[i].querySelector('svg.bgt');
+          var km = (views[i].className || '').match(/view-([a-zA-Z0-9_-]+)/);
+          if (km) activeKey = km[1];
           if (activeSvg) break;
         }
       }
@@ -467,8 +569,8 @@ h1{margin:2px 0 0;font-size:24px;line-height:1.25;font-weight:700;letter-spacing
         st.textContent = styleSrc.textContent;
         clone.insertBefore(st, clone.firstChild);
       }
-      var isOverview = ($('vr-overview') && $('vr-overview').checked);
-      var fname = SVG_BASE + (isOverview ? '-overview.svg' : '.svg');
+      var dlSuffix = activeKey === 'overview' ? '-overview.svg' : (activeKey === 'focus' ? '.svg' : '-' + activeKey + '.svg');
+      var fname = SVG_BASE + dlSuffix;
       var xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
       var blob = new Blob([xml], {type: 'image/svg+xml;charset=utf-8'});
       var url = URL.createObjectURL(blob);
