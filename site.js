@@ -49,6 +49,9 @@
 
   function pick(n) {
     node = n;
+    document.querySelector('#toast').classList.remove('show');
+    const copyLabel=document.querySelector('#copy-ask span');
+    if(copyLabel?.dataset.oldLabel)copyLabel.textContent=copyLabel.dataset.oldLabel;
     nodes.forEach((btn) => btn.setAttribute("aria-pressed", String(+btn.dataset.node === n)));
     const [label, desc] = samples[example][n];
     $("#detail-type").textContent = typeOf(n);
@@ -59,6 +62,8 @@
 
   function showCase(id) {
     example = id;
+    document.querySelector('#kb-contours').hidden=id!==2;
+    document.querySelector('.lab').classList.toggle('slope',id===2);
     all(".segmented button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.case === id)));
     $("#topic").textContent = "「" + topics[id] + "」";
     nodes.forEach((btn) => {
@@ -79,7 +84,7 @@
 
   all(".segmented button").forEach((b) => b.addEventListener("click", () => showCase(+b.dataset.case)));
   nodes.forEach((b) => b.addEventListener("click", () => pick(+b.dataset.node)));
-  showCase(0);
+  showCase(2);
 
   // ---------- 复制 ----------
   let toastTimer;
@@ -95,39 +100,30 @@
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand("copy"); } catch { ok = false; }
-      ta.remove();
-      return ok;
+      const el=[$('#ask-text'),$('#example'),...all('.code code')].find(x=>x.textContent.trim()===text);
+      if(el){let r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r)}
+      return false;
     }
   }
   function flash(btn, label) {
-    const target = btn.querySelector("span") || btn;
-    const old = target.textContent;
-    if (old === label) return;
-    target.textContent = label;
-    setTimeout(() => (target.textContent = old), 1600);
+    const target=btn.querySelector('span') || btn;
+    target.dataset.oldLabel ||=target.textContent;
+    clearTimeout(target.kbTimer);
+    target.textContent=label;
+    target.kbTimer=setTimeout(()=>target.textContent=target.dataset.oldLabel,1750);
   }
-
-  $("#copy-ask").addEventListener("click", async (e) => {
+    $("#copy-ask").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const ok = await copyText(questions[example][node]);
     if (ok) { flash(btn, "已复制"); toast("追问已复制，粘贴到 AI 对话里继续"); }
-    else toast("复制失败，请手动选中文字复制");
+    else {flash(btn,"手动复制");toast("复制失败，已选中文字，请手动复制");}
   });
   all("[data-copy], [data-copy-from]").forEach((btn) =>
     btn.addEventListener("click", async () => {
       const text = btn.dataset.copy || $("#" + btn.dataset.copyFrom).textContent;
       const ok = await copyText(text);
       if (ok) { flash(btn, "已复制"); toast("已复制"); }
-      else toast("复制失败，请手动选中文字复制");
+      else {flash(btn,"手动复制");toast("复制失败，已选中文字，请手动复制");}
     })
   );
 
@@ -152,10 +148,9 @@
     const f = films[i];
     program.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.film === i)));
     const sources = all("source", film);
-    sources[0].src = "films/" + f.slug + ".webm";
-    sources[1].src = "films/" + f.slug + ".mp4?v=1.5";
-    film.poster = "assets/poster-" + f.slug + ".jpg";
-    film.setAttribute("aria-label", f.title.replace(/^\d+ · /, ""));
+    sources[0].src = "clips/" + f.slug + ".mp4";
+    film.poster = "clips/" + f.slug + ".webp";
+      film.setAttribute("aria-label", f.title.replace(/^\d+ · /, ""));
     film.load();
     if (autoplay) film.play().catch(() => {});
     $("#film-title").textContent = f.title;
@@ -175,21 +170,7 @@
   window.addEventListener("hashchange", openLinkedFilm);
   openLinkedFilm();
 
-  // ---------- 首屏视频：减少动态时暂停，离开视口时暂停 ----------
-  const hero = $("#hero-video");
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let heroVisible = !("IntersectionObserver" in window);
-  function updateHero() {
-    if (reduce.matches || !heroVisible) hero.pause();
-    else hero.play().catch(() => {});
-  }
-  hero.removeAttribute("autoplay");
-  reduce.addEventListener?.("change", updateHero);
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver(([entry]) => {
-      heroVisible = entry.intersectionRatio >= 0.2;
-      updateHero();
-    }, { threshold: 0.2 }).observe(hero);
-  }
-  updateHero();
+  const overview = $("#hero-video");
+  overview.addEventListener('play',()=>film.pause());
+  film.addEventListener('play',()=>overview.pause());
 })();

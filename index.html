@@ -7,98 +7,39 @@
     <meta name="description" content="从一个概念或一张原理图出发，用 bear-learn-map 生成可以点击和追问的知识地图。在线试读三张地图，观看 DeepSeek Harness 实录。" />
     <meta property="og:title" content="Bear Learn Map · 图遍历学习" />
     <meta property="og:description" content="把一个问题展开成一张可以追问的知识地图。" />
-    <meta property="og:image" content="https://kaopubear.top/bear-learn-map/assets/poster-cache.jpg" />
+    <meta property="og:image" content="https://kaopubear.top/bear-learn-map/clips/cache.webp" />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="assets/poster-cache.jpg" />
+    
     <link rel="stylesheet" href="site.css?v=20261215" />
-    <script defer src="site.js?v=20261215"></script>
-  </head>
-  <body>
+    <script defer src="site.js?v=aaaa69079b"></script>
+  <link rel="stylesheet" href="brand/tokens.css"><link rel="stylesheet" href="brand/brand.css"><link rel="stylesheet" href="brand/learn.css">
+ <noscript><style>body.kb button:not(#toggle-word-inline),.kb [role=tablist],.kb .kb-js{display:none!important}.kb #toggle-word-inline{pointer-events:none;display:inline;padding:0;border:0}.kb .prompt-pre.is-collapsed{max-height:none}.kb .kb-fallback{display:block}</style></noscript>
+ <script defer src="brand/reader.js"></script></head>
+  <body class="kb learn">
     <a class="skip" href="#main">跳至正文</a>
 
-    <header class="wrap bar">
-      <a class="brand" href="./">
-        <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><use href="#mark" /></svg>
-        <span>Bear Learn Map</span>
-      </a>
-      <nav aria-label="主导航">
-        <a href="#explore">试读地图</a>
-        <a href="#films">实录短片</a>
-        <a href="#install">安装</a>
-        <a class="pill" href="https://github.com/fei0810/bear-learn-map">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-github" /></svg>GitHub
-        </a>
-      </nav>
-    </header>
+    <header class="kb-header" id="kb-home"><div class="kb-nav"><a class="kb-sign" href="./"><span>Bear Learn Map</span></a><nav aria-label="页面导航"><a href="#explore">试读地图</a><a href="#films">操作演示</a><a href="#install">安装</a></nav><a class="kb-git" href="https://github.com/fei0810/bear-learn-map">GitHub <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg></a></div></header>
 
     <main id="main">
       <!-- 首屏 -->
-      <section class="wrap hero">
-        <div class="hero-copy">
-          <p class="tag"><i></i>熊言熊语 · 开源 AI 技能 · MIT</p>
-          <h1>把一个问题，<br />展开成一张<em>地图<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 12 C50 4 120 4 197 10" /></svg></em>。</h1>
-          <p class="lead">
-            把概念、机制或一张原理图交给 AI，它会画出一张可以点击的知识地图：核心概念在中间，相关概念在两侧，下方是一步步展开的路径。挑一条你在意的路，接着问下去。
-          </p>
-          <div class="actions">
-            <a class="btn" href="#explore">试读一张地图
-              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow" /></svg></a>
-            <a class="ghost" href="#films"><span class="round"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg></span>看三支实录</a>
+      <section class="kb-mast"><p class="kb-id">知识地图<small>Agent Skill</small></p>
+ <h1 id="kb-title">同一座山，<br><em>哪一侧</em>更陡？</h1><p class="kb-lead">从一张等高线图开始。点开节点，分清图上直接读到的信息和需要推算的结论，再沿着不明白的地方追问。</p>
+ <div class="kb-actions"><a href="#explore" class="kb-go">在图上找答案<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v15M4 11l6 6 6-6"/></svg></a><a class="kb-second" href="#films">看操作演示</a></div>
+ <img src="brand/pin.webp" width="1293" height="1217" class="kb-mascot" alt=""></section><section id="explore" class="kb-unit kb-rule">
+  <div class="section-head"><p class="kb-kicker"><b>试读地图</b>三个预设例子，选中节点后可复制追问。</p>
+  <div class="segmented" role="group" aria-label="切换示例">
+            <button type="button" aria-pressed="true" data-case="0">KV 缓存</button>
+            <button type="button" aria-pressed="false" data-case="1">显存用量</button>
+            <button type="button" aria-pressed="false" data-case="2">等高线</button>
           </div>
         </div>
 
-        <div class="hero-media">
-          <svg class="topo" viewBox="0 0 640 560" aria-hidden="true">
-            <g class="rings">
-              <path d="M586 290C581 322 572 354 554 380C536 406 507 426 478 446C450 466 420 489 382 499C345 510 293 514 254 508C215 502 178 483 148 462C117 442 92 413 74 385C55 356 38 324 38 292C39 261 58 223 77 195C97 168 124 143 155 127C187 111 228 105 265 99C302 93 336 87 376 89C416 91 469 94 504 110C539 126 570 157 583 187C597 217 591 257 586 290Z" />
-              <path d="M572 282C568 311 558 344 540 368C523 393 494 411 467 428C439 446 409 464 375 473C340 483 297 490 261 485C225 480 191 461 161 442C132 423 102 396 84 370C67 344 54 314 56 286C58 258 77 224 96 200C114 175 140 153 168 137C197 121 234 111 268 104C302 97 338 93 375 95C412 98 458 102 489 119C521 135 552 166 566 194C580 221 576 253 572 282Z" />
-              <path d="M551 279C547 305 535 332 520 353C504 375 482 391 458 407C433 424 406 444 374 452C342 461 298 465 265 460C232 454 203 435 177 418C151 402 124 383 108 359C92 336 78 302 79 276C79 250 94 226 112 204C129 182 156 159 183 144C210 130 242 122 273 116C304 110 336 107 370 108C405 110 448 112 478 127C508 141 536 171 548 196C560 222 556 253 551 279Z" />
-              <path d="M538 272C534 295 523 321 507 340C491 359 467 372 445 386C422 401 399 417 371 426C342 434 302 442 272 437C242 432 216 412 191 396C166 380 137 363 122 342C108 321 101 293 103 269C104 246 116 221 131 201C146 182 168 164 192 152C216 139 247 131 276 126C306 121 338 119 370 121C402 123 441 124 467 137C494 150 518 177 529 200C541 222 542 249 538 272Z" />
-            </g>
-            <path class="trail" d="M30 540 C90 520 120 500 150 470" />
-            <path class="trail" d="M600 70 C620 110 615 140 590 160" />
-            <circle class="dot" cx="150" cy="470" r="6" />
-            <circle class="dot" cx="590" cy="160" r="6" />
-          </svg>
-          <div class="frame">
-            <video id="hero-video" autoplay muted loop playsinline preload="auto" poster="assets/poster-cache.jpg"
-              aria-label="演示：在 DeepSeek Harness 中用 bear-learn-map 生成 KV Cache 知识地图">
-              <source src="films/hero.mp4" type="video/mp4" />
-            </video>
-          </div>
-          <p class="caption"><i></i>DSH 实录 · 从问题到知识地图 · 1.5 倍速</p>
-        </div>
-      </section>
-
-      <!-- 三步 -->
-      <section class="band">
-        <ol class="wrap steps">
-          <li><b>1</b><div><h3>抛出一个问题</h3><p>一个概念、一段机制，或者一张看不懂的通路图、框图、流程图，都可以作为起点。</p></div></li>
-          <li><b>2</b><div><h3>先看清整张图</h3><p>核心概念居中，相关概念在两侧，连线写清关系；下方按第 1、2、3 步讲透原理。</p></div></li>
-          <li><b>3</b><div><h3>挑一条路往下走</h3><p>点任意节点复制追问，新的一轮会补在原图上。生成的 HTML 单文件，离线也能打开。</p></div></li>
-        </ol>
-      </section>
-
-      <!-- 试读 -->
-      <section id="explore" class="wrap section">
-        <div class="section-head">
-          <div>
-            <p class="kicker">field notes · 试读</p>
-            <h2>下一步，想弄懂什么？</h2>
-          </div>
-          <div class="segmented" role="group" aria-label="切换示例">
-            <button type="button" aria-pressed="true" data-case="0">理解概念</button>
-            <button type="button" aria-pressed="false" data-case="1">继续追问</button>
-            <button type="button" aria-pressed="false" data-case="2">看图学习</button>
-          </div>
-        </div>
-
-        <div class="lab">
+        <noscript><div class="kb-fallback">等高距和比例尺相同时，B 附近等高线更密，山坡更陡。<a href="maps/slope.html">完整读图结果</a>　<a href="maps/cache.html">缓存原理</a>　<a href="maps/memory.html">显存推算</a></div></noscript><div class="lab kb-js">
           <div class="sheet">
             <p class="topic" id="topic">「为什么 KV Cache 能加快生成，却更占显存？」</p>
-            <div class="core-row">
+            <a href="maps/contours.png" id="kb-contours" aria-label="查看等高线原图"><img width="1600" height="960" src="maps/contours.png" alt="A 附近等高线疏，B 附近等高线密。原图标注等高距 100 米。"></a><div class="core-row">
               <button type="button" class="node core" data-node="0" aria-pressed="true">
                 <small id="core-type">核心概念</small><span>KV Cache（键值缓存）</span>
               </button>
@@ -143,15 +84,15 @@
       <!-- 实录 -->
       <section id="films" class="band tall">
         <div class="wrap section">
-          <p class="kicker">trail log · 实录</p>
-          <h2>在 DeepSeek Harness 里走一遍</h2>
-          <p class="sub">三支短片取自 DSH 实测，已剪去生成时的等待，按 1.5 倍速播放。公开地图经文字和计算校订。</p>
+          <p class="kicker">地图演示</p>
+          <h2>从第一张图，追问到下一轮</h2>
+          <p class="sub">以下操作录自 1.5.0 的公开示例。点开对应的完整地图，可以亲自操作。</p>
           <div class="cinema">
             <div class="player">
               <div class="frame">
-                <video id="film" controls playsinline preload="none" poster="assets/poster-cache.jpg" aria-label="从问题到知识地图">
-                  <source src="films/cache.webm" type='video/webm; codecs="av01.0.08M.10, opus"' />
-                  <source src="films/cache.mp4?v=1.5" type="video/mp4" />
+                <video loading="lazy" id="film" controls playsinline preload="none" poster="clips/cache.webp" aria-label="从问题到知识地图">
+                  
+                  <source src="clips/cache.mp4" type="video/mp4" />
                 </video>
               </div>
               <div class="now">
@@ -161,29 +102,29 @@
             </div>
             <div class="program" role="group" aria-label="选择短片">
               <button type="button" aria-pressed="true" data-film="0">
-                <img src="assets/poster-cache.jpg" alt="" width="112" height="63" loading="lazy" />
+                <img src="clips/cache.webp" alt="" width="112" height="63" loading="lazy" />
                 <span class="meta"><b>01 从问题到知识地图</b><small>把 KV Cache 拆成速度和显存两条线。</small></span>
                 <time>00:21</time>
               </button>
               <button type="button" aria-pressed="false" data-film="1">
-                <img src="assets/poster-memory.jpg" alt="" width="112" height="63" loading="lazy" />
+                <img src="clips/memory.webp" alt="" width="112" height="63" loading="lazy" />
                 <span class="meta"><b>02 沿着一个节点追问</b><small>算清显存用量，再切回完整图谱。</small></span>
                 <time>00:19</time>
               </button>
               <button type="button" aria-pressed="false" data-film="2">
-                <img src="assets/poster-slope.jpg" alt="" width="112" height="63" loading="lazy" />
+                <img src="clips/slope.webp" alt="" width="112" height="63" loading="lazy" />
                 <span class="meta"><b>03 读懂一张等高线图</b><small>看图上有什么，再判断哪边更陡。</small></span>
                 <time>00:19</time>
               </button>
             </div>
           </div>
-        </div>
+        <details class="kb-archive"><summary>早期演示（需联网）</summary><a href="https://kaopubear.top/bear-learn-map/films/hero.mp4" target="_blank" rel="noopener">原始概览</a><a href="https://kaopubear.top/bear-learn-map/films/cache.mp4" target="_blank" rel="noopener">从问题到地图</a><a href="https://kaopubear.top/bear-learn-map/films/memory.mp4" target="_blank" rel="noopener">沿节点追问</a><a href="https://kaopubear.top/bear-learn-map/films/slope.mp4" target="_blank" rel="noopener">等高线读图</a></details></div>
       </section>
 
-      <!-- 安装 -->
+      <section class="kb-unit kb-split kb-short"><div><h2>从一个问题出发</h2><p>给出一个概念或一张图。先看各个节点的关系，再选一处追问。后续内容可以补进同一份 HTML，下载后也能离线阅读。</p><p><a href="maps/cache.html">完整的缓存地图</a>　<a href="https://huggingface.co/docs/transformers/en/cache_explanation">缓存原理文档</a></p></div><video loading="lazy" id="hero-video" controls playsinline preload="none" poster="clips/hero.webp" src="clips/hero.mp4" aria-label="知识地图操作概览"></video></section>
       <section id="install" class="wrap section install">
         <div class="install-copy">
-          <p class="kicker">trailhead · 出发</p>
+          <p class="kicker">安装技能</p>
           <h2>在你的 AI 里开始</h2>
           <p class="sub">支持 DeepSeek Harness、Claude Code、Codex 和 Antigravity。渲染脚本只用 Python 3.9+ 标准库，不需要额外依赖和外网。</p>
           <a class="underline" href="https://github.com/fei0810/bear-learn-map#install-guide">完整安装说明 ↗</a>
@@ -191,7 +132,7 @@
         <div class="console">
           <span class="step">① 安装</span>
           <div class="code">
-            <code><span class="prompt">$</span> npx skills add fei0810/bear-learn-map</code>
+            <code>npx skills add fei0810/bear-learn-map</code>
             <button type="button" data-copy="npx skills add fei0810/bear-learn-map">复制</button>
           </div>
           <span class="step">② 选择你在用的环境，发出第一个问题</span>
@@ -213,7 +154,7 @@
     <footer class="foot">
       <div class="wrap">
         <span class="brand-sm">Bear Learn Map</span>
-        <span>熊言熊语 出品</span>
+        <span><a href="https://kaopubear.top/">思考问题的熊</a></span>
         <a href="https://github.com/fei0810/bear-learn-map/blob/main/LICENSE">MIT License</a>
         <a href="https://github.com/fei0810/bear-learn-map">GitHub</a>
         <span class="motto">慢慢走，每一步都算数。</span>
