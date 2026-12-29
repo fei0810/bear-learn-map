@@ -16,7 +16,36 @@
     <script defer src="site.js?v=aaaa69079b"></script>
   <link rel="stylesheet" href="brand/tokens.css"><link rel="stylesheet" href="brand/brand.css"><link rel="stylesheet" href="brand/learn.css">
  <noscript><style>body.kb button:not(#toggle-word-inline),.kb [role=tablist],.kb .kb-js{display:none!important}.kb #toggle-word-inline{pointer-events:none;display:inline;padding:0;border:0}.kb .prompt-pre.is-collapsed{max-height:none}.kb .kb-fallback{display:block}</style></noscript>
- <script defer src="brand/reader.js"></script></head>
+ <script defer src="brand/reader.js"></script><style id="opening-layout">
+.opening{color:var(--kb-ink,var(--ink));min-width:0}
+.opening>*{min-width:0}
+.opening .emblem{display:block;height:auto;max-width:100%;width:108px;object-fit:contain;margin:0}
+body .opening h1{font:600 clamp(31px,3vw,44px)/1.35 "Lantinghei SC","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:-.025em;color:inherit;text-wrap:balance;margin:0;padding:0}
+.opening h1 em{font-style:normal;color:var(--kb-link,var(--blue))}
+body .opening :is(.kb-lead,.lead){color:var(--kb-muted,var(--muted));font:400 17px/1.8 "PingFang SC",system-ui,sans-serif;max-width:40em;letter-spacing:0;margin:12px 0 0;text-wrap:pretty}
+body .opening :is(.links,.kb-actions){display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin:10px 0 0}
+body .opening :is(.links,.kb-actions)>*{font-size:15px;min-height:44px}
+body .opening :is(.links .primary,.kb-actions .kb-go){background:none;color:var(--kb-link,var(--blue));border-radius:0;font-weight:550;text-decoration:underline;text-underline-offset:5px;text-decoration-color:#7398c7;padding:0}
+.opening :is(.primary,.kb-go):hover{text-decoration-thickness:2px}
+@media(max-width:720px){body .opening h1{font-size:clamp(25px,7.1vw,32px);line-height:1.42}body .opening :is(.kb-lead,.lead){font-size:16px;line-height:1.75;margin-top:9px}body .opening :is(.links,.kb-actions){margin-top:5px;gap:0 16px}body .opening :is(.links,.kb-actions)>*{font-size:14px}}
+
+body.kb .opening{width:var(--kb-width);margin-inline:auto}
+body.kb .opening .kb-id{font-size:14px;line-height:1.6;margin:0 0 9px;gap:6px 12px}
+body.kb .opening .kb-id small{font-size:14px}
+body.kb .opening :is(.kb-id,.kb-actions,.kb-lead,.emblem){grid-area:auto}
+body.kb .kb-nav .kb-git{min-height:44px}
+body.kb .kb-nav .kb-git::after{display:none}
+body.kb .kb-nav nav a{min-height:44px}
+@media(max-width:720px){body.kb .kb-nav{padding-block:0;row-gap:0}body.kb .kb-nav nav{padding:0;min-height:44px}body.kb .kb-nav .kb-sign{min-height:49px}body.kb .kb-kicker{gap:3px 10px;font-size:14px;line-height:1.65}}
+
+body.kb.learn .opening{display:grid;grid-template-columns:minmax(0,1fr) 117px;gap:0 35px;padding:32px 0 10px}
+.kb.learn .opening .emblem{grid-area:1/2/3;align-self:center;width:102px}.kb.learn .opening .kb-actions{margin-top:0}.kb.learn #explore{padding-top:10px}
+.kb.learn #explore .segmented button{min-height:44px}.kb.learn #explore .lab{grid-template-columns:minmax(0,1.43fr) minmax(0,1fr);gap:30px}
+.kb.learn #explore .topic{margin:3px 0 11px}.kb.learn #explore .reading{border-radius:0;border-top:2px solid var(--kb-action)}
+@media(max-width:929px){.kb.learn #explore .lab{grid-template-columns:minmax(0,1fr)}.kb.learn #explore .reading{padding:18px}.kb.learn #explore .sheet{max-width:625px;margin:auto;width:100%}}
+@media(max-width:720px){body.kb.learn .opening{grid-template-columns:1fr 66px;padding:21px 0 5px;gap:8px 9px}.kb.learn .opening>div{display:contents}.kb.learn .opening .emblem{grid-area:1/2;width:65px}.kb.learn .opening h1{font-size:26px}.kb.learn .opening :is(.kb-lead,.kb-actions){grid-column:1/-1;margin:0}.kb.learn #explore .section-head{margin-bottom:10px}.kb.learn #explore .topic{font-size:18px}.kb.learn #explore .lab{gap:18px}}
+@media(max-width:720px){body.kb.learn .opening h1{font-size:clamp(23px,6.5vw,28px)}body.kb.learn .opening h1 span{display:block}}</style>
+</head>
   <body class="kb learn">
     <a class="skip" href="#main">跳至正文</a>
 
@@ -24,10 +53,7 @@
 
     <main id="main">
       <!-- 首屏 -->
-      <section class="kb-mast"><p class="kb-id">知识地图<small>Agent Skill</small></p>
- <h1 id="kb-title">同一座山，<br><em>哪一侧</em>更陡？</h1><p class="kb-lead">从一张等高线图开始。点开节点，分清图上直接读到的信息和需要推算的结论，再沿着不明白的地方追问。</p>
- <div class="kb-actions"><a href="#explore" class="kb-go">在图上找答案<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v15M4 11l6 6 6-6"/></svg></a><a class="kb-second" href="#films">看操作演示</a></div>
- <img src="brand/pin.webp" width="1293" height="1217" class="kb-mascot" alt=""></section><section id="explore" class="kb-unit kb-rule">
+      <section class="opening"><div><h1 id="kb-title"><span style="white-space:nowrap">同一座山，</span><span style="white-space:nowrap"><em>哪一侧</em>更陡？</span></h1><p class="kb-lead">从一张等高线图开始。点开节点，分清图上能直接读到的信息和需要推算的结论。</p></div><img src="brand/pin.webp" width="1293" height="1217" class="kb-mascot emblem" alt=""><div class="kb-actions"><a href="#explore" class="kb-go">在图上找答案</a><a class="kb-second" href="#films">看操作演示</a></div></section><section id="explore" class="kb-unit kb-rule">
   <div class="section-head"><p class="kb-kicker"><b>试读地图</b>三个预设例子，选中节点后可复制追问。</p>
   <div class="segmented" role="group" aria-label="切换示例">
             <button type="button" aria-pressed="true" data-case="0">KV 缓存</button>
